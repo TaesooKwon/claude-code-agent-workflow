@@ -13,6 +13,7 @@
 #   [20] lsp-first-reminder: Java 전용 스코프 + 심볼 모양 패턴일 때만 발화(혼합 스코프·텍스트 검색은 침묵) — 2026-09-03 축소
 #   [21] prod-db-guard heredoc: 문서 append 본문의 DB 문구는 통과, 인터프리터가 받는 heredoc 은 여전히 차단
 #   [22] zsh-glob-quote-guard: 미인용 글롭 옵션값 경고 · 인용/이스케이프/heredoc/주석은 침묵
+#        + 같은 명령에서 공백 값을 대입한 변수의 미인용 사용 경고 · 인용·${=V}·배열·대입 없음은 침묵
 #   [23] mvn-am-guard: -pl 단독 경고 · -am/--also-make · 리프 모듈 · 따옴표 안 · 비 mvn 은 침묵
 #   [24] git-hooks-installed-guard: 층 A 미설치·스크립트 부재·.git 없는 프로젝트의 커밋 deny(대상 레포 무관) · 설치 프로젝트·비커밋은 통과
 set -u
@@ -482,6 +483,16 @@ w "-name \\*.sql 이스케이프 → 침묵" silent zsh-glob-quote-guard.sh 'fin
 w "heredoc 본문 안의 --include=*.java → 침묵" silent zsh-glob-quote-guard.sh $'cat <<EOF\n--include=*.java\nEOF'
 w "주석 속 --include=*.java → 침묵" silent zsh-glob-quote-guard.sh 'grep -rn foo src # --include=*.java'
 w "ls -g(옵션 동명·값 없음) → 침묵" silent zsh-glob-quote-guard.sh 'ls -g src'
+w "공백 값 대입 + for x in \$V → 경고" warn zsh-glob-quote-guard.sh 'V="a b c"; for x in $V; do echo $x; done'
+w "공백 값 대입 + grep … \${F} → 경고" warn zsh-glob-quote-guard.sh "F='a.txt b.txt'; grep -n foo \${F}"
+w "공백 값 대입 + \"\$V\" 인용 → 침묵" silent zsh-glob-quote-guard.sh 'V="a b"; echo "$V"'
+w "공백 없는 값 대입 + \$V → 침묵" silent zsh-glob-quote-guard.sh 'V=abc; grep foo $V'
+w "배열 + \"\${A[@]}\" → 침묵" silent zsh-glob-quote-guard.sh 'A=(a b); for x in "${A[@]}"; do echo "$x"; done'
+w "공백 값 대입 + \${=V} → 침묵" silent zsh-glob-quote-guard.sh 'V="a b"; for x in ${=V}; do echo "$x"; done'
+w "대입 없는 \$HOME → 침묵" silent zsh-glob-quote-guard.sh 'for x in $HOME; do echo "$x"; done'
+w "글롭 + 목록 변수 동시 → 경고" warn zsh-glob-quote-guard.sh 'V="a b"; grep -rn x --include=*.java $V'
+zgboth=$(json_cmd 'V="a b"; grep -rn x --include=*.java $V' "$TMP" | bash "$H/zsh-glob-quote-guard.sh" 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
+case "$zgboth" in *'[zsh 글롭 인용 경고]'*'[zsh 목록 변수 경고]'*) ok "글롭 + 목록 변수 동시 → 두 경고 합침";; *) ng "글롭 + 목록 변수 동시 → 두 경고 합침";; esac
 
 echo "[23] mvn-am-guard — -pl 단독 빌드 경고(비차단)"
 w "mvn -pl 웹모듈 without -am → 경고" warn mvn-am-guard.sh 'mvn -q -pl CMS-Admin test -Dmaven.repo.local=/x'

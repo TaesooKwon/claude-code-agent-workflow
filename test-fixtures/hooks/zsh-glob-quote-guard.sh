@@ -5,6 +5,7 @@
 #   대상 옵션 = grep --include/--exclude/--exclude-dir · rg -g/--glob · find -name/-iname/-path.
 #   값이 따옴표로 시작하지 않고(백슬래시 이스케이프도 인용으로 본다) 공백 전에 * ? [ 가 있으면 경고.
 #   차단하지 않는다(additionalContext) — 오탐률을 관측한 뒤 deny 승격 여부를 정한다.
+#   + 목록 변수 미분할(같은 명령에서 공백 든 값을 대입한 변수를 인용 없이 씀)도 같은 방식으로 경고한다.
 # 안전: jq 부재·비대상 명령 → 조용히 exit 0(fail-open).
 set -u
 
@@ -24,12 +25,37 @@ body=$(printf '%s\n' "$cmd" | awk '
 hits=$(printf '%s' "$body" \
   | grep -oE "(^|[[:space:]])(--include|--exclude|--exclude-dir|--glob|-g|-name|-iname|-path|-wholename)(=|[[:space:]]+)[^'\"\\\\[:space:]]*[*?[][^[:space:]]*" \
   | sed -E 's/^[[:space:]]+//' | sort -u || true)
-[ -n "$hits" ] || exit 0
 
+# 목록 변수 미분할: 같은 명령 안에서 인용된 공백 든 값으로 대입한 변수(V="a b")를 인용 없이($V·${V}) 쓰면 경고.
+#   zsh 는 $V 를 단어로 나누지 않아 for x in $V · grep … $V 가 값 전체를 인자 1개로 받는다.
+#   판정 = 대입이 같은 명령에 보이는 변수만(허용 목록식). 인용 제거는 근사 — 경고형이라 오탐·미탐 = 경고 문구뿐.
+# ponytail: 대입이 명령 밖(이전 호출·환경)이거나 $(…) 값이면 못 본다 / 필요해지면 대입 형태를 넓힌다
+splits=""
+vars=$(printf '%s' "$body" \
+  | grep -oE "(^|[[:space:];&|(])[A-Za-z_][A-Za-z0-9_]*=(\"[^\"]*[[:space:]][^\"]*\"|'[^']*[[:space:]][^']*')" \
+  | sed -E 's/^[[:space:];&|(]+//; s/=.*$//' | sort -u || true)
+if [ -n "$vars" ]; then
+  unq=$(printf '%s' "$body" | sed -E "s/'[^']*'//g; s/\"[^\"]*\"//g")
+  for v in $vars; do
+    printf '%s' "$unq" | grep -qE "\\\$($v([^A-Za-z0-9_]|\$)|\{$v\})" && splits="$splits \$$v"
+  done
+fi
+[ -n "$hits" ] || [ -n "$splits" ] || exit 0
+
+reason=""
+if [ -n "$hits" ]; then
 reason="[zsh 글롭 인용 경고] 인용 안 한 글롭 옵션값이 있습니다:
 $(printf '%s\n' "$hits" | sed 's/^/  /')
 zsh 는 이 글롭이 현재 디렉터리에서 매칭되지 않으면 'no matches found' 로 **명령 전체를 실행하지 않습니다** — 출력이 0건처럼 보여 부재 증명으로 오독됩니다.
 ⇒ 값을 인용하세요: --include='*.java' · -g '*.xml' · -name '*.sql'. (이 경고는 차단이 아닙니다.)"
+fi
+if [ -n "$splits" ]; then
+  [ -z "$reason" ] || reason="$reason
+"
+  reason="${reason}[zsh 목록 변수 경고] 공백 든 값을 대입한 변수를 인용 없이 씁니다:${splits}
+zsh 는 \$V 를 단어로 나누지 않습니다 — for x in \$V · grep … \$V 가 값 전체를 인자 1개로 받습니다.
+⇒ 배열 A=(a b) + \"\${A[@]}\" 또는 \${=V}. (이 경고는 차단이 아닙니다.)"
+fi
 
 jq -n --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",additionalContext:$r}}'
 exit 0
