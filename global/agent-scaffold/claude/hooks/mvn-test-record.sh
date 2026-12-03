@@ -18,9 +18,25 @@
 #     다룬다 — 없거나 숫자가 아니면 SUCCESS 는 기록하지 않는다(시작 시각을 모르는 초록 = 기록 무효).
 #   범위(5번째 필드) = 허용 목록 형태의 명령만 full(아래 범위 판정). 부분 실행의 SUCCESS(총계>0)는 기록하지 않고
 #     (이전 기록을 그대로 둔다 — 그 기록의 시작 시각 이후 변경은 짝 훅이 어차피 막는다), FAILURE·UNKNOWN·총계 0 은 판정한 범위 그대로 기록한다.
-# 판정 재료는 stdin JSON 만 신뢰한다(.hook_event_name / .tool_input.command / .cwd / .duration_ms / .tool_response.stdout·stderr).
+# 판정 재료는 stdin JSON(.hook_event_name / .tool_input.command / .cwd / .duration_ms / .tool_response.stdout·stderr)과,
+#   아래 「harness 결과 파일」 조건을 모두 만족할 때만 harness.sh 가 남긴 <git-dir>/harness-test-result 다.
 #   PostToolUse 에서 tool_response 가 객체가 아니면(형식 변화·누락) 판정 불가 → UNKNOWN 으로 기록한다(판정 불가 = 커밋 근거 아님).
 #   기록을 쓰지 못하면 기존 기록을 지운다(낡은 SUCCESS 잔존 방지 — 기록 없음은 짝 훅이 막는다).
+#
+# harness 결과 파일(12-01): harness 래퍼 호출은 stdout 의 완전성을 전제하지 않고 래퍼가 직접 남긴 결과 파일로 판정한다
+#   (stdout 에 모듈 요약 줄·BUILD 줄이 없어도 된다). 형식·작성 규칙의 정본 = ~/.claude/skills/harness/harness.sh 헤더 주석.
+#   쓰는 조건(하나라도 어긋나면 그 파일을 무시하고 아래 stdout 판정으로 간다 — 그 경로는 잘린 출력을 UNKNOWN·총계 0 으로 막는다):
+#   ①이벤트가 PostToolUse(종료코드≠0 = PostToolUseFailure 는 파일과 무관하게 먼저 FAILURE)
+#   ②명령 전체가 정확히 `bash ~/.claude/skills/harness/harness.sh test <모듈>` [+ ` 2>&1`] [+ ` | tail -N` 또는 ` | tail -n N`]
+#     (HARNESS_FORM_RE — 다른 조각이 붙은 명령은 그 조각이 파일을 바꿀 수 있어 제외)
+#   ③파일이 심볼릭 링크가 아닌 일반 파일, 한 줄, HARNESS_LINE_RE(필드 수·숫자 길이 상한·상태/env 열거) 통과
+#   ④모듈 필드 = 이 명령의 모듈 인자 · ⑤.duration_ms 가 있고 파일 시작 epoch ≥ 역산한 시작 시각, 종료 epoch ≤ 훅 시각
+#     (이번 도구 호출 안에서 시작·종료한 실행만 — 그 전에 시작한 실행의 파일은 바인딩하지 않는다)
+#   판정: 상태 SUCCESS ∧ 종료코드 0 ∧ Failures 0 ∧ Errors 0 ∧ 총계>0 = SUCCESS(총계 = 파일 값) / 상태 SUCCESS 인데 그 밖 = FAILURE /
+#     상태 FAILURE = FAILURE / 상태 NONE = UNKNOWN. env dirty(MAVEN_OPTS·MAVEN_ARGS)는 범위 partial 로 본다(아래 부분 실행 규칙 그대로).
+#     기록하는 시작 epoch = min(파일 시작 epoch, 역산한 시작 시각).
+# ponytail: 바인딩은 시각 창이라, 같은 레포에서 이번 호출보다 늦게 시작해 먼저 끝난 다른 harness 실행(병행 세션)의 결과를
+#   이번 결과로 읽을 수 있다 / 업그레이드 = 래퍼가 실행마다 고유 토큰을 출력·파일에 함께 남기고 기록기가 짝짓기.
 #
 # 우회 환경변수: 없음(기록만 하고 아무것도 막지 않는다). 차단·우회는 짝 훅 mvn-test-result-gate.sh 의 ALLOW_UNTESTED_COMMIT=1.
 #
@@ -239,9 +255,10 @@ START_MARGIN_S=2
 dur_ms=$(printf '%s' "$input" | jq -r 'if (.duration_ms | type) == "number" and .duration_ms >= 0 and .duration_ms < 86400000
   then (.duration_ms | floor | tostring) else empty end' 2>/dev/null)
 start=""
+hook_now=$(date +%s)
 case "${dur_ms:-x}" in
   *[!0-9]*) ;;
-  *) start=$(( $(date +%s) - (dur_ms + 999) / 1000 - START_MARGIN_S )) ;;
+  *) start=$(( hook_now - (dur_ms + 999) / 1000 - START_MARGIN_S )) ;;
 esac
 
 mark="$proj/.claude/.last-mvn-test"
@@ -276,6 +293,35 @@ fi
 # 판정 불가(tool_response 가 객체가 아님 · 출력이 비었음 · BUILD SUCCESS/FAILURE 줄이 없음 — `| tail -5`·`| grep 'Tests run'` 처럼
 # 출력을 잘라 종료코드 0 으로 끝난 실행)는 UNKNOWN 으로 기록해 이전 SUCCESS 를 무효로 만든다 — 잘린 출력 뒤에 실패가 숨어 있을 수 있다.
 # mvn 실행을 찾지 못한 명령(문구 속 mvn 낱말뿐)은 무효화하지 않는다 — 판정 재료가 없을 뿐 실행이 없었다.
+# harness 결과 파일 판정 — 조건·판정 = 헤더 「harness 결과 파일」. 조건 하나라도 어긋나면 status 를 비워 두고 stdout 판정으로 간다.
+# ponytail: 결과 파일 판정 대상 = `~/.claude/skills/harness/harness.sh` 표기의 호출(이 정규식) — 위 harness 경로 판정이 인정하는
+#   $HOME·${HOME}·절대경로 표기 호출은 결과 파일을 보지 않고 stdout 판정으로 간다 / 업그레이드 = 그 표기들을 이 정규식에도 넣고 시험 추가.
+HARNESS_FORM_RE='^[[:space:]]*bash[[:space:]]+~/\.claude/skills/harness/harness\.sh[[:space:]]+test[[:space:]]+[A-Za-z0-9._,:/-]+([[:space:]]+2>&1)?([[:space:]]*\|[[:space:]]*tail[[:space:]]+(-[0-9]{1,6}|-n[[:space:]]*[0-9]{1,6}))?[[:space:]]*$'
+HARNESS_LINE_RE='v1 [0-9]{1,12} [0-9]{1,12} [0-9]{1,3} (SUCCESS|FAILURE|NONE) [A-Za-z0-9._,:/!-]{1,200} [0-9]{1,9} [0-9]{1,9} [0-9]{1,9} (clean|dirty)'
+status=""; sf_lines=""
+if [ -n "$start" ] && printf '%s\n' "$cmd" | grep -c '' | grep -qx 1 && printf '%s' "$cmd" | grep -Eq -- "$HARNESS_FORM_RE"; then
+  _gd=$(git -C "$top" rev-parse --absolute-git-dir 2>/dev/null) || _gd=""
+  _hf="$_gd/harness-test-result"
+  if [ -n "$_gd" ] && [ -f "$_hf" ] && [ ! -L "$_hf" ]; then
+    _hl=$(head -c 1024 "$_hf" 2>/dev/null)
+    if [ "$(printf '%s\n' "$_hl" | grep -c '')" -eq 1 ] && printf '%s\n' "$_hl" | grep -Eqx -- "$HARNESS_LINE_RE"; then
+      read -r _ _hs _he _hrc _hst _hmods _htot _hfl _her _henv <<<"$_hl"
+      if [ "$_hs" -ge "$start" ] && [ "$_he" -le "$hook_now" ] && [ "$_hs" -le "$_he" ] && [ "$_hmods" = "$mods" ]; then
+        tests=$((10#$_htot))
+        case "$_hst" in
+          SUCCESS) if [ "$((10#$_hrc))" -eq 0 ] && [ "$((10#$_hfl))" -eq 0 ] && [ "$((10#$_her))" -eq 0 ] && [ "$tests" -gt 0 ]; then
+                     status=SUCCESS; else status=FAILURE; fi ;;
+          FAILURE) status=FAILURE ;;
+          *) status=UNKNOWN ;;
+        esac
+        [ "$_henv" = clean ] || scope=partial
+        [ "$_hs" -lt "$start" ] && start=$_hs   # min(파일 시작, 역산 시작) — 바인딩 조건상 역산값이 작거나 같다
+      fi
+    fi
+  fi
+fi
+
+if [ -z "$status" ]; then
 [ "$(printf '%s' "$input" | jq -r '.tool_response | type' 2>/dev/null)" = "object" ] || { [ "$invoked" -eq 1 ] && _write UNKNOWN 0; exit 0; }
 out=$(printf '%s' "$input" | jq -r '(.tool_response.stdout // "") + "\n" + (.tool_response.stderr // "")' 2>/dev/null)
 printf '%s' "$out" | grep -q '[^[:space:]]' || { [ "$invoked" -eq 1 ] && _write UNKNOWN 0; exit 0; }
@@ -302,6 +348,7 @@ tests=$(printf '%s\n' "$sf_lines" \
   | sed -E 's/.*Tests run:[[:space:]]*([0-9]+),.*/\1/' \
   | awk '{ s += $1 } END { printf "%d", s + 0 }')
 case "${tests:-}" in ''|*[!0-9]*) tests=0 ;; esac
+fi
 
 [ "$status" = UNKNOWN ] && { [ "$invoked" -eq 1 ] && _write UNKNOWN "$tests"; exit 0; }
 

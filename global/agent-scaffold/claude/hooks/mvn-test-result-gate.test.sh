@@ -627,6 +627,84 @@ r=$(mkrepo w9); stage_java "$r"; age "$r/{{MODULE_CORE}}/src/main/java/A.java" 6
 record 'bash ~/.claude/skills/harness/harness.sh test {{MODULE_ADMIN}}' "$r" "$W_OUT" 1000 >/dev/null
 assert_eq "W9 양성: 래퍼 SUCCESS 기록 뒤 커밋 게이트 통과" "none" "$(gate "$COMMIT_CMD" "$r")"
 
+echo "── harness 결과 파일(<git-dir>/harness-test-result, 12-01) ─────────"
+# hfile <repo> "<rc> <상태> <모듈> <총계> <F> <E> <env>" [시작 몇 초 전=1] [종료 몇 초 전=0] — 래퍼가 남기는 한 줄을 흉내 낸다.
+hfile() { local n; n=$(date +%s); printf 'v1 %s %s %s\n' "$((n - ${3:-1}))" "$((n - ${4:-0}))" "$2" > "$1/.git/harness-test-result"; }
+H3='bash ~/.claude/skills/harness/harness.sh test {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}}'
+TAIL_OUT=$'[INFO] BUILD SUCCESS\n[harness] ── 요약 ──\n[harness] core: Tests run 4110, Failures 0, Errors 0, Skipped 0\n[harness] 결과: BUILD SUCCESS (mvn 종료코드 0)\n'
+PREVIEW_OUT=$'<persisted-output>\nOutput too large (829.4KB). Full output saved to: /x/tool-results/b1.txt\n\nPreview (first 2KB):\n[harness] /r: mvn test -pl {{MODULE_CORE}} -am\n'
+OK3='0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 clean'
+r=$(mkrepo hf0)
+assert_eq "HF0 대조(파일 없음): tail 출력 → 총계 0(옛 증상 A)" "SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 0 full" \
+  "$(record "$H3 2>&1 | tail -12" "$r" "$TAIL_OUT" | cut -d' ' -f2-)"
+r=$(mkrepo hf1); hfile "$r" "$OK3"
+assert_eq "HF1 양성: | tail + 파일 SUCCESS → full SUCCESS(총계 = 파일)" "SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 full" \
+  "$(record "$H3 2>&1 | tail -12" "$r" "$TAIL_OUT" | cut -d' ' -f2-)"
+r=$(mkrepo hf1b); hfile "$r" "$OK3"
+assert_eq "HF1b 양성: | tail -n 5 형태도 인정" "SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 full" \
+  "$(record "$H3 | tail -n 5" "$r" "$TAIL_OUT" | cut -d' ' -f2-)"
+r=$(mkrepo hf2c)
+assert_eq "HF2 대조(파일 없음): 미리보기 stdout → UNKNOWN(옛 증상 B)" "UNKNOWN" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf2); hfile "$r" "$OK3"
+assert_eq "HF2 양성: 미리보기 stdout + 파일 SUCCESS → full SUCCESS" "SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 full" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2-)"
+r=$(mkrepo hf2s); hfile "$r" "$OK3"
+_rec=$(record "$H3" "$r" "$PREVIEW_OUT"); _fs=$(cut -d' ' -f2 "$r/.git/harness-test-result")
+assert_eq "HF2s: 기록 시작 epoch ≤ 파일 시작 epoch" "yes" "$([ "${_rec%% *}" -le "$_fs" ] && echo yes || echo no)"
+r=$(mkrepo hf3); hfile "$r" "$OK3" 100 90
+assert_eq "HF3 음성: 이번 호출 전에 시작한 실행의 파일 → 무시(stdout 판정)" "UNKNOWN" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf3f); hfile "$r" "$OK3" 1 -30
+assert_eq "HF3f 음성: 종료 epoch 가 훅 시각보다 뒤 → 무시" "UNKNOWN" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf3d); hfile "$r" "$OK3"
+assert_eq "HF3d 음성: duration_ms 없음 → 파일 판정 안 함" "UNKNOWN" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" none | cut -d' ' -f2)"
+r=$(mkrepo hf4); hfile "$r" '0 SUCCESS {{MODULE_ADMIN}} 6338 0 0 clean'
+assert_eq "HF4 음성: 파일 모듈 ≠ 명령 모듈 → 무시" "UNKNOWN" \
+  "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+_k=0
+for _bad in '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 clean extra' '0 OK {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 clean' \
+            '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 1234567890 0 0 clean' '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 other' \
+            '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} -5 0 0 clean'; do
+  _k=$((_k + 1)); r=$(mkrepo "hf5_$_k"); hfile "$r" "$_bad"
+  assert_eq "HF5 음성: 형식 불량 [$_bad] → 무시" "UNKNOWN" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+done
+r=$(mkrepo hf5m); hfile "$r" "$OK3"; printf 'v1 1 2 0 SUCCESS {{MODULE_CORE}} 1 0 0 clean\n' >> "$r/.git/harness-test-result"
+assert_eq "HF5m 음성: 두 줄 파일 → 무시" "UNKNOWN" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf5l); hfile "$r" "$OK3"; mv "$r/.git/harness-test-result" "$r/real"; ln -s "$r/real" "$r/.git/harness-test-result"
+assert_eq "HF5l 음성: 심볼릭 링크 → 무시" "UNKNOWN" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf6); hfile "$r" '1 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 clean'
+assert_eq "HF6 양성: 파일 SUCCESS 인데 종료코드≠0 → FAILURE" "FAILURE" "$(record "$H3 | tail -3" "$r" "$TAIL_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf7); hfile "$r" '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 2 0 clean'
+assert_eq "HF7 양성: 파일 Failures>0 → FAILURE" "FAILURE" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf7e); hfile "$r" '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 1 clean'
+assert_eq "HF7e 양성: 파일 Errors>0 → FAILURE" "FAILURE" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf7z); hfile "$r" '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 0 0 0 clean'
+assert_eq "HF7z 양성: 파일 총계 0 → FAILURE" "FAILURE" "$(record "$H3" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf7f); hfile "$r" '1 FAILURE {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 3 0 clean'
+assert_eq "HF7f 양성: 파일 FAILURE(| tail 로 종료코드 0) → FAILURE" "FAILURE" "$(record "$H3 | tail -3" "$r" "$TAIL_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf7n); hfile "$r" '0 NONE {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 0 0 0 clean'
+assert_eq "HF7n 양성: 파일 NONE → UNKNOWN" "UNKNOWN" "$(record "$H3 | tail -3" "$r" "$TAIL_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf8); hfile "$r" '0 SUCCESS {{MODULE_CORE}},{{MODULE_ADMIN}},{{MODULE_FRONT}} 6338 0 0 dirty'
+assert_eq "HF8 음성: env dirty SUCCESS → 기록 안 함" "NONE" "$(record "$H3" "$r" "$PREVIEW_OUT")"
+r=$(mkrepo hf9); hfile "$r" "$OK3"
+assert_eq "HF9 음성: ; printf … > 파일 이 붙은 명령 → 파일 무시" "UNKNOWN" \
+  "$(record "$H3; printf 'v1 x' > /dev/null" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf9b); hfile "$r" "$OK3"
+assert_eq "HF9b 음성: || true 가 붙은 명령 → 파일 무시" "UNKNOWN" \
+  "$(record "$H3 || true" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf9c); hfile "$r" "$OK3"
+assert_eq "HF9c 음성: 두 줄 명령 → 파일 무시" "UNKNOWN" \
+  "$(record "$H3"$'\n'"true" "$r" "$PREVIEW_OUT" | cut -d' ' -f2)"
+r=$(mkrepo hf10); hfile "$r" "$OK3"
+assert_eq "HF10 양성: PostToolUseFailure → 파일 SUCCESS 와 무관하게 FAILURE" "FAILURE" \
+  "$(record_fail "$H3" "$r" 'Exit code 1' | cut -d' ' -f2)"
+r=$(mkrepo hf11); stage_java "$r"; age "$r/{{MODULE_CORE}}/src/main/java/A.java" 60; hfile "$r" "$OK3"
+record "$H3 2>&1 | tail -12" "$r" "$TAIL_OUT" >/dev/null
+assert_eq "HF11 양성: 파일 판정 SUCCESS 기록 뒤 커밋 게이트 통과" "none" "$(gate "$COMMIT_CMD" "$r")"
+
 echo
 printf 'Tests run: %d, Passed: %d\n' "$run" "$pass"
 [ "$run" -gt 0 ] || exit 1

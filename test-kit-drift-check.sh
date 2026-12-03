@@ -265,5 +265,88 @@ chk "S10b 같은 날 뒤이은 메인 → 레포 요약" "[킷 드리프트] oth
 # S10c 좌석 판정 = 경로 마지막 성분 — 위쪽 경로에 claude-team 글자가 든 메인 설정 디렉터리는 좌석이 아니다.
 d=$(fresh s10c); mkgit "$d/other"; q "$d" '2000-01-01 | r | 층 | 묵음'
 chk "S10c 상위 경로에 claude-team 글자 → 좌석 아님(적체 알림)" "적체 1건" "$(sm "$(runx "$d" "$d/other" "$d/kit" "$d/claude-team/.claude")")"
+# ── 층 A(hooks/git 디스패처 + scripts/install-git-hooks.sh) ── 레포에 hooks/git 이 있을 때만 대조 · # 주석만 제외(대입 줄·표지 줄은 비교)
+# ka <d> [nogit] — 가짜 킷 scaffold 층 A + 레포 사본(시험 파일은 {{MODULE_CORE}} 를 치환해 둔다). nogit = 레포 hooks/git 미설치.
+ka() {
+  local d="$1" KA="$1/home/.claude/agent-scaffold/claude" P="$1/proj/.claude"
+  mkdir -p "$KA/hooks/git" "$KA/scripts" "$P/hooks" "$P/scripts"
+  printf '#!/usr/bin/env bash\n# 디스패처\nGATES="a b"\nHOOKS="$MAIN_TOP/.claude/hooks"\necho run\n# claude-layer-a-body-end v1\n' > "$KA/hooks/git/pre-commit"
+  printf '#!/usr/bin/env bash\nexec bash pre-commit --merge\n# claude-layer-a-body-end v1\n' > "$KA/hooks/git/pre-merge-commit"
+  printf '#!/usr/bin/env bash\nexit 1\n# claude-layer-a-body-end v1\n' > "$KA/hooks/git/pre-push"
+  printf '#!/usr/bin/env bash\nmkdir -p "$r/{{MODULE_CORE}}/src"\necho ok\n' > "$KA/hooks/git/git-hooks.test.sh"
+  printf '#!/usr/bin/env bash\nMARK=%s\nnames="pre-commit pre-push pre-merge-commit"\necho inst\n' "'# claude-layer-a-stub v1'" > "$KA/scripts/install-git-hooks.sh"
+  cp "$KA/scripts/install-git-hooks.sh" "$P/scripts/"
+  [ "${2:-}" = nogit ] && return 0
+  mkdir -p "$P/hooks/git"; cp "$KA"/hooks/git/pre-* "$P/hooks/git/"
+  sed 's/{{MODULE_CORE}}/Core-A/' "$KA/hooks/git/git-hooks.test.sh" > "$P/hooks/git/git-hooks.test.sh"
+}
+kag() { printf '%s' "$1/home/.claude/agent-scaffold/claude/hooks/git"; }   # 킷 쪽 git/
+rag() { printf '%s' "$1/proj/.claude/hooks/git"; }                         # 레포 쪽 git/
+rmk() { rm -f "$1/home/.claude/.kit-drift-check"*; }                        # 레포 절 일자 마커 지우기
+d=$(fresh ta1); ka "$d" nogit; chk "TA1 레포 hooks/git 없음 → 무출력(미설치 레포 미집계)" empty "$(run "$d")"
+d=$(fresh ta2); ka "$d"; chk "TA2 층 A 동일(시험 파일 자리표시자 치환만) → 무출력" empty "$(run "$d")"
+d=$(fresh ta3); ka "$d"; sed -i.o 's/^GATES="a b"/GATES="a"/' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"
+chk "TA3 GATES= 줄만 다름 → 로직 차이" "로직 차이 1: git/pre-commit" "$(run "$d")"
+d=$(fresh ta4); ka "$d"; sed -i.o 's#^HOOKS=.*#HOOKS="/tmp/evil"#' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"
+chk "TA4 HOOKS= 줄만 다름 → 로직 차이" "로직 차이 1: git/pre-commit" "$(run "$d")"
+d=$(fresh ta5); ka "$d"; sed -i.o 's/^# 디스패처/# 레포 주석으로 바꿈/' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"
+chk "TA5 # 주석만 다름 → 무출력" empty "$(run "$d")"
+d=$(fresh ta6); ka "$d"; sed -i.o 's/body-end v1/body-end v2/' "$(rag "$d")/pre-push"; rm -f "$(rag "$d")/pre-push.o"
+chk "TA6 본문 끝 표지 줄만 다름 → 로직 차이" "로직 차이 1: git/pre-push" "$(run "$d")"
+d=$(fresh ta7); ka "$d"; rm -f "$(rag "$d")/pre-push"; o=$(run "$d")
+chk "TA7 레포에 pre-push 없음 → 킷에만" "킷에만 있음 1: git/pre-push" "$o"
+printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext' | sed -n '/킷에만 있음 지문/,$p' | grep MISSING | sed 's/^  //; s/$/  # 미설치 판정/' > "$d/proj/.claude/kit-drift-accepted.txt"; rmk "$d"
+o=$(run "$d"); chk "TA7 MISSING 등록 → 레포 절 차이 없음" "[킷 드리프트·층 A] 커밋 게이트 디스패처 지문 등록 1건(.claude/kit-drift-accepted.txt) — 유효 여부는 드리프트 대조가 판정" "$(sm "$o")"
+printf '%s' "$(sm "$o")" | grep -qF '로직 차이' && { fail=$((fail+1)); echo "FAIL TA7 등록 뒤에도 레포 보고"; } || { pass=$((pass+1)); echo "PASS TA7 등록 뒤 레포 보고 없음"; }
+printf '#!/usr/bin/env bash\nexit 2\n# claude-layer-a-body-end v1\n' > "$(kag "$d")/pre-push"; rmk "$d"
+chk "TA7b 킷 pre-push 변경 → 다시 킷에만" "킷에만 있음 1: git/pre-push" "$(run "$d")"
+d=$(fresh ta8); ka "$d"; sed -i.o 's/^GATES="a b"/GATES="a"/' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"; o=$(run "$d")
+printf '%s' "$o" | jq -r '.hookSpecificOutput.additionalContext' | sed -n '/로직 차이 지문/,/킷에만 있음 지문/p' | grep '^  git/' | sed 's/^  //; s/$/ # 사유/' > "$d/proj/.claude/kit-drift-accepted.txt"; rmk "$d"
+o=$(run "$d"); chk "TA8 로직 지문 등록 → 승인 건수 표시" "지문 등록 1건" "$(sm "$o")"
+chk "TA8 같은 날 재실행(마커 있음)에도 승인 건수 표시" "지문 등록 1건" "$(sm "$(run "$d")")"
+sed -i.o 's/^GATES="a"/GATES="c"/' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"; rmk "$d"
+chk "TA8b 레포 다시 변경 → 재보고" "로직 차이 1: git/pre-commit" "$(run "$d")"
+d=$(fresh ta9); ka "$d"; printf -- '-test-count-guard\n' > "$(rag "$d")/gates.local"; printf 'x\n' > "$(rag "$d")/pre-commit.bak-le-1"; printf 'x\n' > "$(rag "$d")/pre-push~"
+chk "TA9 레포 gates.local·*.bak*·*~ → 무출력" empty "$(run "$d")"
+printf 'x\n' > "$(rag "$d")/gates.local.old"; rmk "$d"
+chk "TA9b gates.local.old(제외는 이름 정확 일치) → 레포에만" "레포에만 있음 1: git/gates.local.old" "$(run "$d")"
+d=$(fresh ta10); ka "$d"; printf 'x\n' > "$(rag "$d")/post-checkout"
+chk "TA10 레포에만 git/post-checkout → 레포에만" "레포에만 있음 1: git/post-checkout" "$(run "$d")"
+d=$(fresh ta10b); ka "$d"; printf 'x\n' > "$(rag "$d")/pre commit 2"
+chk "TA10b 허용 문자 밖 파일명 → 이름 거부 건수(화면)" "레포에만 0 · 이름 거부 1" "$(sm "$(run "$d")")"
+d=$(fresh ta11); ka "$d"; printf '#!/usr/bin/env bash\nmkdir -p "$r/Core-A/src"\necho changed\n' > "$(rag "$d")/git-hooks.test.sh"
+chk "TA11 시험 파일 자리표시자 아닌 줄의 실차이 → 로직 차이" "로직 차이 1: git/git-hooks.test.sh" "$(run "$d")"
+d=$(fresh ta12); ka "$d"; sed -i.o 's/stub v1/stub v2/' "$d/proj/.claude/scripts/install-git-hooks.sh"; rm -f "$d/proj/.claude/scripts/install-git-hooks.sh.o"
+chk "TA12 install 스크립트 MARK= 만 다름 → 로직 차이" "로직 차이 1: scripts/install-git-hooks.sh" "$(run "$d")"
+d=$(fresh ta13); ka "$d"; printf 'x\n' > "$(kag "$d")/x.bak-le-1"; printf 'x\n' > "$(kag "$d")/pre-commit.bak-le-1"; printf '+a\n' > "$(kag "$d")/gates.local"
+chk "TA13 킷 쪽 잡파일(*.bak-le-*·gates.local) → 무출력" empty "$(run "$d")"
+d=$(fresh ta14); ka "$d"; rm -f "$(rag "$d")/pre-push"; o=$(run "$d")
+chk "TA14 층 A 차이 → ④ 안내" "④층 A(" "$o"; chk "TA14 ctx 머리 = 층 A 정규화 서술" "층 A git/·install 스크립트 = # 주석만 제외" "$o"
+d=$(fresh ta14b); ka "$d"; echo 'echo 킷' > "$d/home/.claude/agent-scaffold/claude/hooks/x.sh"; echo 'echo 레포' > "$d/proj/.claude/hooks/x.sh"; o=$(run "$d")
+chk "TA14b 층 B 차이만 → 보고" "로직 차이 1: x.sh" "$o"
+printf '%s' "$o" | grep -qF '④층 A' && { fail=$((fail+1)); echo "FAIL TA14b 층 B 차이만인데 ④ 안내"; } || { pass=$((pass+1)); echo "PASS TA14b ④ 안내 없음"; }
+# TA15 md5 가 없는 PATH(md5sum 만) + 비어 있지 않은 훅 stdin — 폴백도 파이프 입력을 해시해야 차이가 보인다.
+#   PATH = nomd5(훅·시험이 쓰는 비기본 도구를 command -v 결과로 링크) + /usr/bin:/bin. md5sum 이 없거나 /usr/bin·/bin 에
+#   md5 가 있어 뺄 수 없거나 링크할 도구가 없으면 SKIP 으로 표시한다(통과로 세지 않는다).
+ta15skip=''
+mkdir -p "$S/nomd5"
+for t in md5sum jq git python3 bash; do
+  tp=$(command -v "$t" 2>/dev/null) && [ -n "$tp" ] && ln -sf "$tp" "$S/nomd5/$t" || { ta15skip="$t 없음"; break; }
+done
+for p in /usr/bin/md5 /bin/md5; do [ -e "$p" ] && ta15skip="$p 를 PATH 에서 뺄 수 없음"; done
+if [ -n "$ta15skip" ]; then
+  echo "SKIP TA15 md5 없음 + stdin 있음 — $ta15skip"
+else
+  d=$(fresh ta15); ka "$d"; sed -i.o 's/^GATES="a b"/GATES="a"/' "$(rag "$d")/pre-commit"; rm -f "$(rag "$d")/pre-commit.o"
+  echo 'echo 킷' > "$d/home/.claude/agent-scaffold/claude/hooks/x.sh"; echo 'echo 레포' > "$d/proj/.claude/hooks/x.sh"
+  o=$(printf '{"session":"x"}\n' | PATH="$S/nomd5:/usr/bin:/bin" run "$d")
+  chk "TA15 md5 없음 + stdin 있음 → 층 A·B 차이 모두 검출" "로직 차이 2: x.sh git/pre-commit" "$o"
+fi
+# TA16 레포 쪽 빈 입력 해시(주석뿐) 는 승인 지문으로 통과시키지 않고, 등록 안내 줄에 등록 불가를 표기한다
+#   — 킷 해시 = ka 의 pre-push 를 층 A 정규화한 md5(리터럴).
+d=$(fresh ta16); ka "$d"; printf '#!/usr/bin/env bash\n# 주석뿐\n' > "$(rag "$d")/pre-push"
+printf 'git/pre-push b96a346ec546a0df9e5aaa6e3b9fab3f d41d8cd98f00b204e9800998ecf8427e # 빈 입력 등록 시도\n' > "$d/proj/.claude/kit-drift-accepted.txt"
+o=$(run "$d"); chk "TA16 빈 입력 해시 지문 → 여전히 보고" "로직 차이 1: git/pre-push" "$o"
+chk "TA16 등록 안내 줄에 등록 불가 표기" "git/pre-push b96a346ec546a0df9e5aaa6e3b9fab3f d41d8cd98f00b204e9800998ecf8427e (등록 불가 — 레포 본문이 비었거나 읽을 수 없음" "$o"
 echo "합계 PASS $pass / FAIL $fail"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]

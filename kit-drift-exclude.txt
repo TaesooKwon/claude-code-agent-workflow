@@ -1,7 +1,10 @@
 # kit-drift-check.sh 전역 층 대조에서 뺄 항목 — 의도적으로 킷에 넣지 않는 것(한 줄 하나).
 # 형식: 전역 CLAUDE.md 조항 머리 원문(`- **…**` 까지) 또는 rules-rationale/<파일명> 또는 hooks/<훅 파일명>
 #       (hooks/ 줄은 doctor.sh 의 역방향 "킷없음"·등록 집합 대조에서 뺀다)
-#       또는 skills/<경로>(doctor.sh [5c] 역방향 스킬 대조에서 뺀다 — 완전일치, '/' 로 끝나면 그 아래 전부).
+#       또는 skills/<경로>(doctor.sh [5c] 역방향 스킬 대조에서 뺀다 — 완전일치, '/' 로 끝나면 그 아래 전부)
+#       또는 content/<hooks|agent-scaffold|skills|agents>/<경로> <킷 파일 md5> <라이브 파일 md5>(doctor.sh [5c] 내용 대조에서 뺀다 —
+#       스크럽 변종처럼 의도된 차이뿐인 파일. 두 해시가 지금 파일과 둘 다 같을 때만 빼므로 한쪽이 바뀌면 다시 보고된다.
+#       라이브 해시는 그 머신 설치본 기준 · 지문 후보는 doctor 경고 다음 줄에 나온다).
 # 아래 "킷 제외" = 킷 기본 층(global/ 의 CLAUDE.md·rules-rationale·hooks)에서 뺐다는 뜻이다. 팀 좌석·Paseo 항목은
 #       선택 모듈 global/modules/team-seat/ 로 이식하고(공개 스냅샷에는 미포함), 라이브와의 대조는 doctor.sh [5d] 가 한다.
 #       (모듈 구성은 비공개 원본에만 있다)
@@ -20,6 +23,8 @@ hooks/peer-session-reminder.sh
 hooks/peer-delegation-edit-reminder.sh
 hooks/peer-delegation-edit-reminder.test.sh
 hooks/peer-sessions-lib.sh
+hooks/seat-agy-reminder.sh
+hooks/seat-agy-reminder.test.sh
 # 아래 훅: 특정 레포·날짜에 묶인 일회성 개인 리마인더 — 이식 대상 아님.
 hooks/forensics-resume-reminder.sh
 # 아래 줄: 개인 Max 플랜 API 크레딧·팀 키·장부 종속 — 이식 대상 아님(2026-10-15 사용자 승인).

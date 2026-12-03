@@ -44,8 +44,8 @@ else warn "jq 없음 — Stop 등록 확인 불가"; fi
 echo "=== [5] 경로 드리프트(하드코딩 vs 실제) ==="
 # 파일 "내용"에서 절대 홈경로를 뽑아 현재 홈과 다른 게 있으면 경고(파일명이 아니라 라인 검사).
 # mac(/Users)·linux(/home) 양쪽 커버. 현재 홈으로 시작하지 않는 홈경로 = 드리프트.
-# 테스트(*.test.sh)는 남의 홈 경로를 픽스처로 일부러 쓰므로 뺀다.
-drift="$(grep -rhoE --exclude='*.log' --exclude='*.test.sh' "(/Users|/home)/[^/\"' ]+" "$DEST/hooks" "$DEST/settings.json" 2>/dev/null | sort -u | grep -v "^$HOME$" || true)"
+# 테스트(*.test.sh)는 남의 홈 경로를 픽스처로 일부러 쓰므로 뺀다. 백업(*.bak* — 시험 백업 *.test.sh.bak-* 포함)도 뺀다.
+drift="$(grep -rhoE --exclude='*.log' --exclude='*.test.sh' --exclude='*.bak*' "(/Users|/home)/[^/\"' ]+" "$DEST/hooks" "$DEST/settings.json" 2>/dev/null | sort -u | grep -v "^$HOME$" || true)"
 # $HOME 자체(예 /Users/me)로 시작하는 경로는 정상 → 그 접두를 가진 라인 제거 후 남는 게 있으면 드리프트.
 drift="$(printf '%s\n' "$drift" | grep -vE "^${HOME}(/|$)" | grep -E '.' || true)"
 if [ -n "$drift" ]; then warn "훅/settings 내용에 현재 홈($HOME)과 다른 절대경로 잔존: $(printf '%s' "$drift" | tr '\n' ' ') — 재-bootstrap 필요"; else ok "홈 경로 정합"; fi
@@ -93,6 +93,22 @@ echo "=== [5c] 내용 드리프트(라이브 vs 킷 사본, 토큰 치환 후 �
 # 어느 쪽이 신형인지는 사람이 판정한다(자동 덮어쓰기 금지 — 드리프트는 양방향, 형제/라이브에서 자란 자산을 지울 수 있다).
 # CLAUDE.md 와 rules-rationale/ 은 스크럽 변종(METHOD §9 — 회사·프로젝트명 제거)이라 제외, bin/ 은 설치처가 ~/.local/bin 이라 제외.
 # 텍스트는 머신 토큰(__HOME__ 등) 치환 후, 바이너리는 그대로 cmp.
+# 차이가 나도 kit-drift-exclude.txt 의 `content/<rel>/<경로> <킷 md5> <라이브 md5>` 지문과 두 해시가 다 같으면 의도된 차이로 뺀다
+#   (스크럽 변종 — 레포 고유 자리표시자·실명 차이는 machine.env 로 치환할 수 없다). 해시를 못 구하면 빼지 않는다.
+CEXCL="$(grep -E '^content/[^[:space:]]+ [0-9a-f]{32} [0-9a-f]{32}$' "$KIT_DIR/kit-drift-exclude.txt" 2>/dev/null || true)"
+_md5() { md5 -q "$1" 2>/dev/null || md5sum < "$1" 2>/dev/null | cut -d' ' -f1; }
+drift_fp=''
+_cdrift() { # $1 = <rel>/<경로> $2 = 킷 파일 $3 = 라이브 파일 — 등록 지문이 아니면 드리프트로 싣고 지문 후보를 모은다
+  local kh lh
+  kh="$(_md5 "$2")"; lh="$(_md5 "$3")"
+  if [ "${#kh}" = 32 ] && [ "${#lh}" = 32 ]; then
+    printf '%s\n' "$CEXCL" | grep -qxF "content/$1 $kh $lh" && return 0
+    drift_fp="$drift_fp
+content/$1 $kh $lh" # 들여쓰지 않는다 — 출력 줄을 그대로 등록하면 CEXCL 정규식(^content/)에 맞게
+    # ponytail: 경로에 공백이 있으면 CEXCL 의 [^[:space:]]+ 에 걸려 등록해도 무효(드리프트로 계속 보고 — 안전 쪽) / 업그레이드 = 탭 구분 형식
+  fi
+  drift_list="$drift_list $1"
+}
 drift_list=''; dchecked=0
 for rel in hooks agent-scaffold skills agents; do
   src="$KIT_DIR/global/$rel"; [ -d "$src" ] || continue
@@ -103,9 +119,9 @@ for rel in hooks agent-scaffold skills agents; do
       LC_ALL=C sed -e "s|__HOME__|$HOME|g" -e "s|__PROJECTS_DIR__|${PROJECTS_DIR:-}|g" \
         -e "s|__STRICT_PROJECT__|${STRICT_PROJECT:-}|g" \
         -e "s|__AGENT_REPOS__|$AGENT_REPOS_SED|g" "$kf" \
-        | cmp -s - "$lf" || drift_list="$drift_list $rel/$rp"
+        | cmp -s - "$lf" || _cdrift "$rel/$rp" "$kf" "$lf"
     else
-      cmp -s "$kf" "$lf" || drift_list="$drift_list $rel/$rp"
+      cmp -s "$kf" "$lf" || _cdrift "$rel/$rp" "$kf" "$lf"
     fi
   done < <(find "$src" -type f ! -name '*.bak*' ! -name '.DS_Store' ! -path '*/node_modules/*')
 done
@@ -137,7 +153,10 @@ for kd in "$KIT_DIR"/global/skills/*/; do
     [ -f "$KIT_DIR/global/$rp" ] || drift_list="$drift_list $rp(킷없음)"
   done < <(find "$DEST/skills/$sk" -type f ! -name '*.bak*' ! -name '.DS_Store' ! -path '*/__pycache__/*' ! -path '*/node_modules/*')
 done
-if [ -n "$drift_list" ]; then warn "라이브↔킷 드리프트(수동 판정·동기 필요):$drift_list"; else ok "내용 드리프트 없음(${dchecked}파일 대조)"; fi
+if [ -n "$drift_list" ]; then
+  warn "라이브↔킷 드리프트(수동 판정·동기 필요):$drift_list"
+  [ -n "$drift_fp" ] && printf '    스크럽 등 의도된 차이뿐인 파일은 사용자 승인 후 아래 지문 줄을 kit-drift-exclude.txt 에 등록(한쪽이 바뀌면 다시 보고):%s\n' "$drift_fp"
+else ok "내용 드리프트 없음(${dchecked}파일 대조)"; fi
 
 echo "=== [5d] 팀 좌석+Paseo 모듈(선택 — 좌석 폴더가 있거나 모듈 훅이 등록됐을 때만) ==="
 # 읽기 전용: 아무 파일도 쓰지 않는다(경고만, FAIL 불변). 설치 절차 = global/modules/team-seat/INSTALL.md(공개 스냅샷에는 모듈 미포함 → 아래 "건너뜀")

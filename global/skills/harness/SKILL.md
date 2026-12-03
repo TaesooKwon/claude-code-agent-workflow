@@ -76,7 +76,8 @@ description: >-
    - **전체 빌드 폴백(스코프 금지 조건)**: ①parent/루트 `pom.xml` 변경 ②모듈 판정 불가 경로(루트 파일·스크립트만 변경) ③`git pull` 직후 스모크(타 모듈에 팀 변경 유입) ④의존 그래프 신뢰 불가(직전 빌드가 깨졌거나 브랜치 전환 직후) — 이때는 `-pl` 없이 전체.
    - **`clean` 생략 기본**: 증분 컴파일로 충분하다. `clean`은 ①pom/의존 변경 ②리소스·생성물 이상 의심 ③빌드 결과가 소스와 안 맞는 징후(stale class) 때만.
    - 테스트는 HSQL 등 별도 셋업이 필요할 수 있으니 `compile`까지만; `test`는 요청 시에만.
-     요청 시(멀티모듈) = `bash ~/.claude/skills/harness/harness.sh test <모듈>[,<모듈>…]` — 레포 루트에서 `mvn test -pl <모듈> -am -B -ntp -Dmaven.repo.local=<핀>` 을 대신 돌리고 끝에 모듈별 `Tests run`·BUILD 결과를 한 줄씩 요약(모듈 = 루트 pom `<module>` 허용 목록, 다른 goal 거부, 출력을 자르지 말 것).
+     요청 시(멀티모듈) = `bash ~/.claude/skills/harness/harness.sh test <모듈>[,<모듈>…]` — 레포 루트에서 `mvn test -pl <모듈> -am -B -ntp -Dmaven.repo.local=<핀>` 을 대신 돌리고 끝에 모듈별 `Tests run`·BUILD 결과를 한 줄씩 요약(모듈 = 루트 pom `<module>` 허용 목록, 다른 goal 거부). 실행마다 `<git-dir>/harness-test-result` 에 결과 한 줄(v1 — 시작·종료 epoch·종료코드·상태·모듈·총계·Failures·Errors·env, 형식 정본 = harness.sh 헤더)을 원자 교체로 남기고 시작 때 이전 것을 지운다.
+     그 파일을 읽는 기록기(설치 레포 `.claude/hooks/mvn-test-record.sh` 의 「harness 결과 파일」 판정 — 조건 정본 = 그 헤더)가 있는 레포는 `| tail -N` 으로 잘라도 판정되고, 없는 레포는 출력을 자르지 않는다.
      래퍼를 쓰기 전에 그 레포 기록기가 래퍼를 인식하는지 확인한다 — `grep -n 'harness/harness.sh' .claude/hooks/mvn-test-record.sh` 가 0건이면 기록이 안 남아 커밋 게이트가 막으니 `mvn test -pl <모듈> -am -Dmaven.repo.local=<핀>` 을 직접 돌린다(인식하는 명령 형태는 그 기록기 주석이 정본).
 5. **범위 가드**: 위 3·4는 **Maven 레포**(루트 `pom.xml` O, `build.gradle` X) 전용 — eGov WAR이든 Spring
    Boot이든 동일 처리. Gradle/제외 레포는 위 [대상/제외]대로 손대지 않는다. Maven인데 사내 nexus/VPN

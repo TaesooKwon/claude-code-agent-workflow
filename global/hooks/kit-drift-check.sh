@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # hook-policy: 강제=안내 · 도구부재=통과
 # SessionStart 전역 훅 — 현재 레포의 .claude/hooks·.claude/workflows 를 킷(~/.claude/agent-scaffold/claude/…)과 대조해
-# 드리프트를 보고하고 "지연 전파" 판정을 제안한다(경고형). 설정값 줄(VAR=)·# 주석은 비교에서 제외해
-# 레포별 값 차이는 드리프트로 세지 않는다.
+# 드리프트를 보고하고 "지연 전파" 판정을 제안한다(경고형). 층 B(hooks 최상위·lib/)·워크플로는 설정값 줄(VAR=)·# 주석을
+# 비교에서 제외해 레포별 값 차이는 드리프트로 세지 않는다.
+# 층 A(커밋 게이트 디스패처 .claude/hooks/git/ + .claude/scripts/install-git-hooks.sh)는 레포에 hooks/git 폴더가 있을 때만
+# 대조하고, # 주석 줄만 뺀다(VAR= 줄과 `# claude-layer-a-` 표지 줄은 비교에 남긴다) — GATES=·HOOKS= 를 고친 디스패처가 보이게.
 # workflows 를 모집단에 넣은 이유(2026-09-23): 리뷰 엔진(commit-review.js)이 형제 레포에서 구판으로 남아도
 # hooks 만 대조하던 이 훅은 알리지 못했다 — 지연 전파 모델이 워크플로 드리프트를 구조적으로 못 봤다.
 # 전역 층(라이브 ~/.claude ↔ 버전관리 킷 global/)도 대조한다(2026-10-02): 킷 doctor [5c] 는 CLAUDE.md·rules-rationale 을
@@ -133,12 +135,32 @@ elif [ "$mode" = other ]; then
 fi
 
 [ -d "$R" ] && [ -d "$K" ] || finish "$gsec" "$gsum"
+ACC="$proj/.claude/kit-drift-accepted.txt"
+# 층 A 지문 등록 건수 = 레포 hooks/git 이 있으면 세션마다(일자 마커 앞) 화면 요약에 붙인다 — 커밋 게이트 디스패처의 지문 등록이
+# 등록 뒤에도 보이게 한다. 형식이 맞는 줄(키 = git/<이름>·scripts/install-git-hooks.sh, 둘째 칸 = hex32 또는 MISSING)을 세며,
+# 해시가 지금 파일과 맞는지(유효 여부)는 보지 않는다 — 그 판정은 아래 대조가 한다.
+if [ -d "$R/git" ] && [ -f "$ACC" ]; then
+  acnt=$(awk '($1 ~ /^git\/[A-Za-z0-9._-]+$/ || $1 == "scripts/install-git-hooks.sh") && ($2 == "MISSING" || (length($2) == 32 && $2 !~ /[^0-9a-f]/)) {n++} END {print n+0}' "$ACC" 2>/dev/null)
+  case "$acnt" in ''|*[!0-9]*) acnt=0 ;; esac
+  [ "$acnt" -gt 0 ] && gsum="${gsum:+$gsum
+}[킷 드리프트·층 A] 커밋 게이트 디스패처 지문 등록 ${acnt}건(.claude/kit-drift-accepted.txt) — 유효 여부는 드리프트 대조가 판정"
+fi
 slug=$(printf '%s' "$proj" | sed 's#/#-#g')
 marker="$HOME/.claude/.kit-drift-check${slug}"
 [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$today" ] && finish "$gsec" "$gsum"
 printf '%s' "$today" > "$marker" 2>/dev/null || true
 
-norm() { grep -vE '^[[:space:]]*#|^[[:space:]]*[A-Z_]+=' "$1" 2>/dev/null | md5 -q 2>/dev/null || md5sum 2>/dev/null | cut -d' ' -f1; }
+# norm <파일> [제외 정규식] [보존 정규식] → 걸러 낸 본문의 md5. 기본 제외 = 층 B 규칙(# 주석·대문자 무공백 대입 줄).
+#   보존 정규식이 있으면 제외에 걸려도 그 줄은 남긴다(층 A 의 본문 끝 표지 등).
+# 해시 도구 = md5 -q, 없으면 md5sum — 둘을 한 묶음으로 받아 폴백도 파이프 입력을 해시한다.
+NRE_B='^[[:space:]]*#|^[[:space:]]*[A-Z_]+='
+NRE_A='^[[:space:]]*#'
+NKEEP_A='^# claude-layer-a-'
+EMPTY_MD5=d41d8cd98f00b204e9800998ecf8427e   # 빈 입력의 md5 — 읽을 수 없거나 걸러 낸 뒤 빈 파일
+norm() {
+  { if [ -n "${3:-}" ]; then awk -v d="$2" -v k="$3" '$0 ~ k || $0 !~ d' "$1"; else grep -vE "${2:-$NRE_B}" "$1"; fi; } 2>/dev/null \
+    | { md5 -q 2>/dev/null || md5sum 2>/dev/null | cut -d' ' -f1; }
+}
 diffs=(); missing=(); extra=(); hashes=(); mhashes=()
 # 승인된 차이 = 레포 .claude/kit-drift-accepted.txt 의 `<키> <킷 해시> <레포 해시>` 줄(# 뒤는 사유). 킷 쪽은 플레이스홀더가
 # 치환 전이라 치환된 레포와 늘 다르다 — 의도된 차이는 지문으로 등록하고, 어느 한쪽이라도 바뀌면 지문이 어긋나 다시 보고된다.
@@ -168,27 +190,30 @@ if not vals:
     sys.exit(4)
 sys.stdout.write("\n".join(ph.sub(lambda m: vals.get(m.group(1), m.group(0)), l) for l in kit))
 PY
-ACC="$proj/.claude/kit-drift-accepted.txt"
-logic_diff() {  # $1=키 $2=킷 파일 $3=레포 파일 — 다르고 승인 지문도 없으면 diffs 에 싣는다
+logic_diff() {  # $1=키 $2=킷 파일 $3=레포 파일 [$4 $5 = norm 의 제외·보존 정규식] — 다르고 승인 지문도 없으면 diffs 에 싣는다
   local kh rh
-  kh=$(norm "$2"); rh=$(norm "$3")
+  kh=$(norm "$2" "${@:4}"); rh=$(norm "$3" "${@:4}")
   [ "$kh" = "$rh" ] && return 0
   # 자리표시자를 레포 값으로 치환한 킷 사본이 레포와 같으면 차이 아님(지문 해시는 원래 킷 해시 그대로).
   if grep -qE '\{\{[A-Z_][A-Z0-9_]*\}\}' "$2" 2>/dev/null && command -v python3 >/dev/null 2>&1; then
     local sub; sub=$(mktemp "${TMPDIR:-/tmp}/kdc-sub.XXXXXX" 2>/dev/null) || sub=""
     if [ -n "$sub" ]; then
-      if python3 -I -c "$PH_PY" "$2" "$3" > "$sub" 2>/dev/null && [ "$(norm "$sub")" = "$rh" ]; then rm -f "$sub"; return 0; fi
+      if python3 -I -c "$PH_PY" "$2" "$3" > "$sub" 2>/dev/null && [ "$(norm "$sub" "${@:4}")" = "$rh" ]; then rm -f "$sub"; return 0; fi
       rm -f "$sub"
     fi
   fi
-  [ -f "$ACC" ] && awk -v k="$1" -v a="$kh" -v b="$rh" '$1==k && $2==a && $3==b {f=1} END {exit !f}' "$ACC" && return 0
-  diffs+=("$1"); hashes+=("$1 $kh $rh")
+  # 레포 쪽이 빈 입력 해시(판독 불가·걸러 낸 뒤 빈 파일)면 승인 지문으로 통과시키지 않는다 — 서로 다른 빈 상태가 한 지문을 공유한다.
+  [ "$rh" != "$EMPTY_MD5" ] && [ -f "$ACC" ] && awk -v k="$1" -v a="$kh" -v b="$rh" '$1==k && $2==a && $3==b {f=1} END {exit !f}' "$ACC" && return 0
+  # 빈 입력 해시 지문은 위에서 승인되지 않으므로 등록 안내 줄에 그 사실을 붙인다.
+  local why=''
+  [ "$rh" = "$EMPTY_MD5" ] && why=' (등록 불가 — 레포 본문이 비었거나 읽을 수 없음: 킷 판으로 맞추거나 파일을 지우고 MISSING 으로 등록)'
+  diffs+=("$1"); hashes+=("$1 $kh $rh$why")
 }
 # 의도적 미설치 = 같은 파일의 `<키> MISSING <킷 해시>` 줄. 키는 경로 허용 문자만, 해시는 hex 32자일 때만 인정하고
 # 킷 파일 해시가 그 값과 같을 때만 "킷에만 있음"에서 뺀다 — 킷 쪽이 바뀌면 어긋나 다시 보고된다(지연 전파).
-kit_only() {  # $1=키 $2=킷 파일 — 승인 지문이 없으면 missing 에 싣고 등록용 지문을 모은다
+kit_only() {  # $1=키 $2=킷 파일 [$3 $4 = norm 의 제외·보존 정규식] — 승인 지문이 없으면 missing 에 싣고 등록용 지문을 모은다
   local kh
-  kh=$(norm "$2")
+  kh=$(norm "$2" "${@:3}")
   [ -f "$ACC" ] && awk -v k="$1" -v h="$kh" '$1==k && $2=="MISSING" && $3==h && $1 ~ /^[A-Za-z0-9._\/-]+$/ && length($3)==32 && $3 !~ /[^0-9a-f]/ {f=1} END {exit !f}' "$ACC" && return 0
   missing+=("$1"); mhashes+=("$1 MISSING $kh")
 }
@@ -213,7 +238,46 @@ if [ -d "$KW" ] && [ -d "$RW" ]; then
   done
   for f in "$RW"/*.js "$RW"/*.md; do [ -f "$f" ] || continue; b=${f#"$RW"/}; [ -f "$KW/$b" ] || extra+=("workflows/$b"); done
 fi
-[ ${#diffs[@]} -eq 0 ] && [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ] && finish "$gsec" "$gsum"
+# 층 A = 커밋 게이트 디스패처(hooks/git/) + 설치 스크립트 — 레포에 hooks/git 폴더가 있을 때만(미설치 레포는 세지 않는다).
+# 킷 쪽 모집단 = 이름 목록(킷 install-git-hooks.sh 의 names= 줄 + git-hooks.test.sh) — 폴더 글롭이 아니라서 라이브 편집 백업
+# (*.bak-*)·gates.local 같은 잡파일이 킷 쪽 키가 되지 않는다. 정규화 = # 주석 줄만 제외, `# claude-layer-a-` 표지 줄은 보존.
+# 레포 쪽 "레포에만 있음" = hooks/git 의 일반 파일 중 gates.local(레포별 게이트 목록)·*.bak*·*~ 를 뺀 것. 이름이 허용 문자
+# ([A-Za-z0-9._-]) 밖이면 키로 싣지 않고 "이름 거부" 건수로 센다(제어문자·공백 이름이 출력 줄을 깨지 않게).
+# ponytail: gates.local 내용(+/- 게이트)은 대조하지 않는다 — 기본 게이트를 빼는 줄은 git-hooks-check.sh 의 적용 요약으로만 보인다
+#   / 업그레이드 = gates.local 의 - 줄 건수를 위 층 A 지문 등록 건수처럼 화면 요약에 상시 표시.
+# ponytail: 대조 대상은 $proj/.claude 이고 스텁이 실행하는 본문은 <git common dir>/../.claude 다 — 서브모듈 등 둘이 갈리는
+#   레포에선 실제 실행본을 못 본다(설치 상태는 install-git-hooks.sh --check 가 따로 판정) / 업그레이드 = common dir 기준 경로로 대조.
+KS="$HOME/.claude/agent-scaffold/claude/scripts"
+arej=0
+if [ -d "$K/git" ] && [ -d "$R/git" ]; then
+  anames=''
+  for n in $(sed -n 's/^names="\([^"]*\)".*/\1/p' "$KS/install-git-hooks.sh" 2>/dev/null | head -n 1); do
+    case "$n" in *[!a-z-]*) ;; *) anames="$anames $n" ;; esac
+  done
+  # ponytail: 킷 설치 스크립트가 없거나 names= 줄을 못 읽으면 아래 고정 목록으로 대조한다(설치 스크립트 쪽 이름 변경을 못 따라감)
+  #   / 업그레이드 = 목록 판독 실패 자체를 보고 줄로.
+  [ -n "$anames" ] || anames=' pre-commit pre-push pre-merge-commit'
+  anames="$anames git-hooks.test.sh"
+  for n in $anames; do
+    [ -f "$K/git/$n" ] || continue
+    if [ -f "$R/git/$n" ]; then logic_diff "git/$n" "$K/git/$n" "$R/git/$n" "$NRE_A" "$NKEEP_A"
+    else kit_only "git/$n" "$K/git/$n" "$NRE_A" "$NKEEP_A"; fi
+  done
+  for f in "$R"/git/*; do
+    [ -f "$f" ] || continue
+    b=${f#"$R"/git/}
+    case "$b" in gates.local|*.bak*|*~) continue ;; esac
+    case "$b" in *[!A-Za-z0-9._-]*) arej=$((arej + 1)); continue ;; esac
+    case " $anames " in *" $b "*) [ -f "$K/git/$b" ] && continue ;; esac
+    extra+=("git/$b")
+  done
+  if [ -f "$KS/install-git-hooks.sh" ]; then
+    if [ -f "$proj/.claude/scripts/install-git-hooks.sh" ]; then
+      logic_diff scripts/install-git-hooks.sh "$KS/install-git-hooks.sh" "$proj/.claude/scripts/install-git-hooks.sh" "$NRE_A" "$NKEEP_A"
+    else kit_only scripts/install-git-hooks.sh "$KS/install-git-hooks.sh" "$NRE_A" "$NKEEP_A"; fi
+  fi
+fi
+[ ${#diffs[@]} -eq 0 ] && [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ] && [ "$arej" -eq 0 ] && finish "$gsec" "$gsum"
 
 join() { local IFS=' '; echo "$*"; }
 # 킷 운영 안내(큐·라이브 scaffold)는 킷 운영 파일이 있는 설치에서만 낸다 — 없으면(공개 스냅샷 등) 일반 문구.
@@ -224,14 +288,29 @@ else
   g1='킷이 정본이면 레포 갱신, 레포가 개선판이면 킷 갱신'
   g3='스택 불문이면 전역으로, 동일 스택 공유면 킷으로 승격 후보'
 fi
-ctx="[킷 드리프트] $(basename "$proj") ↔ agent-scaffold 훅·워크플로 대조(설정값·# 주석 제외):
+# 층 A 키(git/·scripts/install-git-hooks.sh)가 로직 차이·킷에만에 있으면 맞추는 순서 안내를 붙인다(복사 절차 원문은 정본을 가리킨다).
+la=''
+for k in "${diffs[@]}" "${missing[@]}"; do case "$k" in git/*|scripts/install-git-hooks.sh) la=1 ;; esac; done
+lasec=''
+[ -n "$la" ] && lasec="
+ ④층 A(git/·scripts/install-git-hooks.sh = 커밋 게이트 디스패처·설치 스크립트)를 킷 판으로 맞출 땐 이 순서로(킷 원본 = ~/.claude/agent-scaffold/claude/hooks/… · ~/.claude/agent-scaffold/claude/scripts/ · 복사 절차 정본 = bootstrap-project SKILL 의 층 A 설치 항목과 git-hooks-check.sh 의 gates.local 안내):
+   1) 레포가 기본 GATES 에 직접 더한 게이트가 있으면 그 .claude/hooks/<게이트>.sh 머리 10줄에 게이트 표지 줄('# 커밋 내용 게이트(층 A' 로 시작)을 먼저 넣는다
+   2) lib/gates-local.sh 를 킷 판으로
+   3) 디스패처에 직접 고쳤던 게이트 차이를 .claude/hooks/git/gates.local 의 +<게이트>·-<게이트> 줄로 옮긴다(형식 정본 = lib/gates-local.sh 머리말)
+   4) git/ 디스패처를 킷 판으로 — git-hooks.test.sh 의 {{MODULE_*}} 는 이 레포 설치 때 정한 모듈 디렉터리명(루트 pom.xml <modules> — bootstrap-project SKILL 의 자리표시자 표)으로 치환
+   5) CLAUDECODE=1 bash .claude/hooks/git/pre-commit --gates-local 로 적용 요약(추가·제외)을 확인
+   6) bash .claude/hooks/git/git-hooks.test.sh 초록
+   install-git-hooks.sh 가 바뀌었으면 bash .claude/scripts/install-git-hooks.sh --check → 재설치(bash .claude/scripts/install-git-hooks.sh). 킷 판으로 맞추지 않기로 정했으면 사용자 승인 후 지문 등록 — 등록한 층 A 지문 건수는 세션마다 화면 요약에 남는다."
+rejn=''
+[ "$arej" -gt 0 ] && rejn=" · 이름 거부 ${arej}"
+ctx="[킷 드리프트] $(basename "$proj") ↔ agent-scaffold 훅·워크플로·층 A 대조(층 B 훅·워크플로 = 설정값 줄·# 주석 제외 / 층 A git/·install 스크립트 = # 주석만 제외, 표지 줄은 비교):
  로직 차이 ${#diffs[@]}: $(join "${diffs[@]}")
  킷에만 있음 ${#missing[@]}: $(join "${missing[@]}")
- 레포에만 있음 ${#extra[@]}: $(join "${extra[@]}")
+ 레포에만 있음 ${#extra[@]}: $(join "${extra[@]}")${rejn:+${rejn}(층 A hooks/git 의 허용 문자 밖 파일명 — 이름을 고치거나 지운다)}
 착수 전에 사용자에게 방향을 제안하라(지연 전파 원칙 — 이 레포에서 실제 작업할 때만 맞춘다, 다른 레포는 건드리지 않는다):
  ①로직 차이 = 킷의 플레이스홀더를 레포 값으로 치환한 뒤 diff 로 실차이를 본다 → 실차이면 최신 쪽으로 통일(${g1}) / 치환·스크럽·레포 전용 차이뿐이면 사용자 승인 후 아래 지문 줄을 ${ACC#"$proj"/} 에 \`# 사유\` 와 함께 등록(다음부터 조용해지고, 한쪽이 바뀌면 다시 뜬다).
  ②킷에만 있음 = 이 레포에 필요한지 판정(스택·팀 방침 격리 항목이면 미설치가 정답일 수 있다) → 의도적 미설치로 정했으면 사용자 승인 후 아래 MISSING 지문 줄을 같은 파일에 \`# 사유\` 와 함께 등록(킷 파일이 바뀌면 다시 뜬다).
- ③레포에만 있음 = ${g3}. 도메인 전용이면 그대로.
+ ③레포에만 있음 = ${g3}. 도메인 전용이면 그대로.${lasec}
  제안만 하고 사용자 승인 후 실행.
  로직 차이 지문(키 킷해시 레포해시):
 $(printf '  %s\n' "${hashes[@]}")
@@ -242,7 +321,7 @@ $(printf '  %s\n' "${mhashes[@]}")"
 $gsec"
 # 레포명은 basename 의 제어문자(개행 포함)를 걷어 화면 한 줄을 지킨다.
 rname=$(basename "$proj" | tr -d '[:cntrl:]')
-msg="[킷 드리프트] ${rname}: 로직 차이 ${#diffs[@]} · 킷에만 ${#missing[@]} · 레포에만 ${#extra[@]} — $NEXT"
+msg="[킷 드리프트] ${rname}: 로직 차이 ${#diffs[@]} · 킷에만 ${#missing[@]} · 레포에만 ${#extra[@]}${rejn} — $NEXT"
 [ -n "$gsum" ] && msg="$msg
 $gsum"
 finish "$ctx" "$msg"

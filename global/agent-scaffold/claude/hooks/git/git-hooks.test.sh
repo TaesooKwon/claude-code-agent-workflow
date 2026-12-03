@@ -275,6 +275,92 @@ $GIT -C "$r" worktree add -q "$WORK/wt-tree" -b wtb >/dev/null 2>&1
 printf 'token=%s\n' "$TOKEN" > "$WORK/wt-tree/s.txt"; $GIT -C "$WORK/wt-tree" add s.txt
 _expect 1 "worktree 커밋 → 메인 트리 게이트 작동(secret)" "$WORK/wt-tree" "$CC $GIT commit -qm m" "[시크릿 커밋 가드]"
 
+echo "== gates.local(레포별 게이트 추가·제외) =="
+_gl() { printf '%b' "$2" > "$1/.claude/hooks/git/gates.local"; }   # $1=레포 $2=내용(printf %b)
+_glok() { printf '%s\n' "$2" > "$1/g$3.txt"; $GIT -C "$1" add "g$3.txt"; _mark "$1"; }   # $1=레포 $2=내용 $3=번호 — 기본 게이트를 통과할 변경
+_fake_gate() { # $1=레포 $2=이름 $3=deny 사유 $4=표지(1|0)
+  { printf '#!/usr/bin/env bash\n# 시험용 가짜 게이트\n'
+    [ "$4" = 1 ] && printf '# 커밋 내용 게이트(층 A) — 시험용\n'
+    printf 'cat >/dev/null\necho %s\n' "'{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"$3\"}}'"
+  } > "$1/.claude/hooks/$2.sh"
+}
+r=$(_mkrepo gl)
+_glok "$r" a 1
+_expect 0 "파일 없음 → 기본 게이트로 통과" "$r" "$CC $GIT commit -qm m"
+_assert "파일 없음 → 적용 안내 없음" "! printf '%s' \"\$LAST_ERR\" | grep -qF 'gates.local'"
+# test-count-guard 자리를 늘 deny 하는 가짜(표지 있음)로 바꿔 '안 돎'을 rc 로 본다.
+_fake_gate "$r" test-count-guard TC-DENY 1
+_glok "$r" b 2
+_expect 1 "(대조) 기본 목록의 test-count-guard 는 돈다" "$r" "$CC $GIT commit -qm m" "TC-DENY"
+_gl "$r" '# 이 레포는 테스트 파일을 커밋하지 않는다\n-test-count-guard\n'
+_expect 0 "-test-count-guard → 그 게이트 안 돎" "$r" "$CC $GIT commit -qm m" "[층 A] gates.local 적용: 추가 없음 / 제외 test-count-guard"
+_fake_gate "$r" zz-add-gate ZZ-DENY 1
+_glok "$r" c 3
+_gl "$r" '-test-count-guard\n+zz-add-gate\n'
+_expect 1 "+<표지 있는 게이트> → 그 게이트가 돎(차단)" "$r" "$CC $GIT commit -qm m" "ZZ-DENY"
+_assert "적용 안내에 추가·제외" "printf '%s' \"\$LAST_ERR\" | grep -qF '추가 zz-add-gate / 제외 test-count-guard'"
+printf 'token=%s\n' "$TOKEN" > "$r/sec.txt"; $GIT -C "$r" add sec.txt
+_expect 1 "(전제) + 게이트와 시크릿 게이트가 함께 막음" "$r" "$CC $GIT commit -qm m" "[시크릿 커밋 가드]"
+_assert "+ 게이트가 기본 게이트보다 먼저 돎(사유 순서)" "printf '%s' \"\$LAST_ERR\" | awk '/ZZ-DENY/ && !z {z=NR} /시크릿 커밋 가드/ && !s {s=NR} END {exit !(z && s && z < s)}'"
+$GIT -C "$r" rm -q --cached sec.txt; rm -f "$r/sec.txt"
+_gl "$r" '-test-count-guard\r\n+zz-add-gate\r\n'
+_expect 1 "CRLF 줄 끝 → 정상 적용" "$r" "$CC $GIT commit -qm m" "ZZ-DENY"
+_gl "$r" '-test-count-guard\n+zz-add-gate'
+_expect 1 "마지막 줄 개행 없음 → 그 줄도 적용" "$r" "$CC $GIT commit -qm m" "ZZ-DENY"
+_fake_gate "$r" zz-nomark ZZ-NOMARK 0
+_gl "$r" '+zz-nomark\n';               _expect 1 "+<표지 없는 훅> → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 게이트 표지 없음"
+_assert "표지 없는 훅은 실행되지 않음" "! printf '%s' \"\$LAST_ERR\" | grep -qF ZZ-NOMARK"
+_gl "$r" '+mark-review\n';             _expect 1 "+mark-review(비게이트 훅) → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 게이트 표지 없음"
+_gl "$r" '# 주석\n+no-such-gate\n';    _expect 1 "+없는 이름 → 판정 불가(줄 번호)" "$r" "$CC $GIT commit -qm m" "2행: 게이트 파일 없음(no-such-gate.sh)"
+_gl "$r" '\n+../x\n';                  _expect 1 "+../x → 판정 불가(줄 번호)" "$r" "$CC $GIT commit -qm m" "2행: 게이트 이름 형식 아님"
+_gl "$r" '+git/pre-commit\n';          _expect 1 "+경로 구분자 → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 게이트 이름 형식 아님"
+_gl "$r" '+\xc3\xa9gate\n';            _expect 1 "+비ASCII 이름 → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 게이트 이름 형식 아님"
+_gl "$r" '-secret-commit-guard\n';     _expect 1 "-secret-commit-guard → 제외 불가" "$r" "$CC $GIT commit -qm m" "1행: 제외 불가 게이트(secret-commit-guard)"
+_gl "$r" '-sql-staging-guard\n';       _expect 1 "-sql-staging-guard → 제외 불가" "$r" "$CC $GIT commit -qm m" "1행: 제외 불가 게이트(sql-staging-guard)"
+_gl "$r" '-zz-add-gate\n';             _expect 1 "-<기본 목록 밖> → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 기본 게이트가 아님(zz-add-gate)"
+_gl "$r" '\xef\xbb\xbf-test-count-guard\n'; _expect 1 "BOM → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: BOM"
+_gl "$r" 'test-count-guard\n';         _expect 1 "접두 없음 → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 접두가 + 또는 - 가 아님"
+_gl "$r" ' -test-count-guard\n';       _expect 1 "앞 공백 접두 → 판정 불가" "$r" "$CC $GIT commit -qm m" "1행: 접두가 + 또는 - 가 아님"
+_gl "$r" '+test-count-guard\n-test-count-guard\n'; _expect 1 "같은 이름 +·- → 판정 불가" "$r" "$CC $GIT commit -qm m" "같은 게이트를 + 와 - 에 함께 씀"
+rm -f "$r/.claude/hooks/git/gates.local"; mkdir "$r/.claude/hooks/git/gates.local"
+_expect 1 "목록 자리에 디렉터리 → 판정 불가" "$r" "$CC $GIT commit -qm m" "일반 파일이 아니거나 읽을 수 없음"
+rmdir "$r/.claude/hooks/git/gates.local"; mkfifo "$r/.claude/hooks/git/gates.local"
+_expect 1 "목록 자리에 FIFO → 멈추지 않고 판정 불가" "$r" "$CC $GIT commit -qm m" "일반 파일이 아니거나 읽을 수 없음"
+rm -f "$r/.claude/hooks/git/gates.local"; ln -s "$WORK/no-such-target" "$r/.claude/hooks/git/gates.local"
+_expect 1 "깨진 심볼릭 링크 → 판정 불가" "$r" "$CC $GIT commit -qm m" "일반 파일이 아니거나 읽을 수 없음"
+rm -f "$r/.claude/hooks/git/gates.local"; cp -p "$MIRROR/hooks/test-count-guard.sh" "$r/.claude/hooks/test-count-guard.sh"   # 가짜 deny 를 원본으로 되돌린다
+mv "$r/.claude/hooks/lib/gates-local.sh" "$r/.claude/hooks/lib/gates-local.sh.off"
+_expect 0 "(대조) 목록 파일 없으면 판독 lib 없이도 통과" "$r" "$CC $GIT commit -qm m"
+_glok "$r" d 4; _gl "$r" '-test-count-guard\n'
+_expect 1 "목록 파일 있는데 판독 lib 부재 → 판정 불가" "$r" "$CC $GIT commit -qm m" "lib 부재"
+mv "$r/.claude/hooks/lib/gates-local.sh.off" "$r/.claude/hooks/lib/gates-local.sh"
+# SessionStart 요약(git-hooks-check.sh)
+HC_OUT=$(_hc "$r")
+_assert "SessionStart: 적용 요약 한 줄" "printf '%s' \"\$HC_OUT\" | jq -e '.systemMessage == \"[층 A] gates.local 적용: 추가 없음 / 제외 test-count-guard\"' >/dev/null"
+_gl "$r" '-secret-commit-guard\n'; HC_OUT=$(_hc "$r"); HC_RC=$?
+_assert "SessionStart: 판독 불가 → rc 0(차단 아님)" "[ $HC_RC -eq 0 ]"
+_assert "SessionStart: 판독 불가 사유와 줄 번호" "printf '%s' \"\$HC_OUT\" | jq -e '.systemMessage | (contains(\"gates.local 판독 불가\") and contains(\"1행: 제외 불가 게이트(secret-commit-guard)\"))' >/dev/null"
+_gl "$r" '# 주석만\n'
+_assert "SessionStart: 적용할 줄이 없으면 무출력" "[ -z \"\$(_hc '$r')\" ]"
+# 옛 디스패처(--gates-local 모름)면 부르지 않고 재설치 안내 — 부르면 commit 모드로 게이트를 돌린다.
+cp -p "$r/.claude/hooks/git/pre-commit" "$WORK/pre-commit.new"
+sed -i.bak '/--gates-local)/d' "$r/.claude/hooks/git/pre-commit"; rm -f "$r/.claude/hooks/git/pre-commit.bak"
+_gl "$r" '-test-count-guard\n'; HC_OUT=$(_hc "$r")
+_assert "SessionStart: 옛 디스패처 → 미지원 안내" "printf '%s' \"\$HC_OUT\" | jq -e '.systemMessage | contains(\"디스패처가 gates.local 을 모르는 판\")' >/dev/null"
+cp -p "$WORK/pre-commit.new" "$r/.claude/hooks/git/pre-commit"
+# 병합 모드는 gates.local 을 읽지 않는다 — 판독 불가 파일이 있어도 깨끗한 병합은 통과.
+r=$(_mkrepo glmg)
+$GIT -C "$r" checkout -qb side; printf 's\n' > "$r/s.txt"; $GIT -C "$r" add s.txt; env -u CLAUDECODE $GIT -C "$r" commit -qm side; $GIT -C "$r" checkout -q -
+printf 'main\n' > "$r/mm.txt"; $GIT -C "$r" add mm.txt; env -u CLAUDECODE $GIT -C "$r" commit -qm mainside
+_gl "$r" 'garbage\n'
+_expect 0 "병합 모드 → gates.local 무시" "$r" "$CC $GIT merge -q --no-ff --no-edit side"
+_assert "병합 모드 → 적용·판독 안내 없음" "! printf '%s' \"\$LAST_ERR\" | grep -qF 'gates.local'"
+# worktree 커밋도 메인 트리의 gates.local 을 읽는다.
+r=$(_mkrepo glwt); _fake_gate "$r" zz-add-gate ZZ-WT-DENY 1; _gl "$r" '+zz-add-gate\n'
+$GIT -C "$r" worktree add -q "$WORK/glwt-tree" -b glwtb >/dev/null 2>&1
+printf 'w\n' > "$WORK/glwt-tree/w.txt"; $GIT -C "$WORK/glwt-tree" add w.txt
+_expect 1 "worktree 커밋 → 메인 트리 gates.local 적용" "$WORK/glwt-tree" "$CC $GIT commit -qm m" "ZZ-WT-DENY"
+
 echo "== pre-merge-commit =="
 r=$(_mkrepo mg)
 $GIT -C "$r" checkout -qb side; printf 'token=%s\n' "$TOKEN" > "$r/s.txt"; $GIT -C "$r" add s.txt

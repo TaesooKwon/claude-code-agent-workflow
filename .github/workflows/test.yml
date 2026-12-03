@@ -88,6 +88,7 @@ jobs:
             test-bootstrap-machine-exec.sh \
             test-bootstrap-settings-merge.sh \
             test-doctor-deny.sh \
+            test-doctor-drift.sh \
             test-doctor-snapshot.sh; do
             echo "::group::$t"
             bash "$t" || { echo "FAILED: $t"; fail=1; }
