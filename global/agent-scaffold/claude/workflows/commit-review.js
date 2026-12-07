@@ -18,6 +18,7 @@
  *   intent  string  이번 변경의 의도(사용자 요청 원문 요약). **넣는 것을 강력히 권장** —
  *                   없으면 finder 가 "무엇이 의도된 동작인지" 몰라 스코프 밖 지적이 늘어난다.
  *   facts   string  실측으로 확정된 전제(선택). finder 는 첫 항목에서 이것을 **반증**한다.
+ *                   facts 에는 실측 사실만 — 지적 대상에 대한 판정·면제('결함 아님·지적 말 것·최대 nit')는 넣지 않는다.
  *   repo    string  레포 루트(기본 '.'). 서브에이전트 cwd 가 프로젝트 루트면 생략.
  *   lenses  string[] 사용할 관점 키 부분집합(기본 = LENSES 전부): behavior|markup|a11y|regression|attack
  *                   콤마/공백 문자열도 받는다(배열로 정규화). ⚠️**LENSES 의 key 밖 키는 인정되지 않는다** —

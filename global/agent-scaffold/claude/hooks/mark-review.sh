@@ -514,11 +514,13 @@ case "$mode" in
     printf '%s %s skip-reason: %s\n' "$(date +%FT%T%z)" "${hash:0:12}" "$reason_1line" >> "$mlog"
     echo "리뷰 마커 기록(생략 경로): $(date +%F) ${hash:0:12}… ($marker)"
     echo "⚠️ 리뷰 결과 파일 없이 마커를 찍었습니다 — 이 사실과 사유를 **사용자에게 알리세요**: ${reason_1line}"
+    echo "   오탐 처리·생략한 지적은 '제목 | 파일 | 기각 사유 | 틀렸다면 비용' 한 줄씩 대화 보고에만 나열하세요(--skip-reason 사유·기록 파일엔 분류만 — 결과 원문 기록 금지)."
     echo "   기록: $mlog" ;;
   builtin)
     drop_pending
     echo "리뷰 마커 기록(빌트인): $(date +%F) ${hash:0:12}… ($marker)"
     echo "   근거: 빌트인 결과 important 0 · nit ${bi_nit}건 · pre_existing ${bi_pre}건 — 이 건수를 사용자에게 보고하세요."
+    echo "   고치지 않고 남긴 nit·pre_existing 은 '제목 | 파일 | 남긴 사유' 한 줄씩 대화 보고에 나열하세요(원문 기록 금지)."
     if [ "$((bi_nit + bi_pre))" -eq 0 ]; then
       echo "⚠️ 빌트인 지적 0건 — 리뷰 실패와 구분되지 않으니 사용자에게 보고하세요."
     fi
@@ -529,5 +531,6 @@ case "$mode" in
     echo "   결과 파일은 삭제합니다: $_breal" ;;
   result)
     echo "리뷰 마커 기록: $(date +%F) ${hash:0:12}… ($marker)"
-    echo "   근거: $result_file (reviewComplete=true · lensStatus 전부 ok · unverified 0 · uncoveredFiles 0)" ;;
+    echo "   근거: $result_file (reviewComplete=true · lensStatus 전부 ok · unverified 0 · uncoveredFiles 0)"
+    echo "   verify 가 기각한 rejected 는 대화 보고에 공개하세요 — 하한선 5항목에 걸리는 것은 전부, 나머지는 건수 + 상위 3건 '제목 | 파일 | why 요약'(원문 기록 금지)." ;;
 esac

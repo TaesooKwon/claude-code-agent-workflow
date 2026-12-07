@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # agent-audit 기계적 점검 — 머신층(킷)·훅 동작·memory·프로젝트층을 한 번에.
 # 사용: audit.sh [프로젝트경로] [--fast]   (--fast = 킷 doctor·test-hooks 스킵)
+# 경위([E2] SKILL.md 크기): 공식문서 skills "Skill content lifecycle"(압축 후 재첨부 = 스킬당 앞 5,000토큰·합산 25,000토큰) · superpowers tests/skill-size/test-skill-size.sh:2-21
 set -u
 
 proj=""; FAST=0
@@ -259,6 +260,59 @@ for s in "$proj"/.claude/skills/*/scripts/*.py; do
   rm -f "$out" "$out.rc"
 done
 [ "$smoked" = 0 ] && warn "--check 지원 스킬 스크립트 없음 — 스모크 대상 0건(자가점검 모드 추가 검토)"
+
+echo "--- [E2] 스킬 폴더 위생(SKILL.md 크기·옛 사본) ---"
+# 왜(크기): 압축 뒤 재첨부되는 스킬 본문은 앞부분만 남는다 — 뒤쪽에 둔 판정·금지는 그 세션에서 사라진다(경위 = 머리 주석).
+# 왜(옛 사본): 에이전트가 스킬 폴더를 grep 하면 *.bak* 속 옛 절차를 살아있는 지시로 읽는다
+#   (superpowers tests/skill-layout/test-no-dev-files-in-skills.sh:5-16). 경고만 — 삭제·이동하지 않는다.
+# 범위 = 스킬 루트 아래 <스킬>/ 폴더와 그 안(이름에 .bak 이 든 <스킬>/ 폴더 자체도 옛 사본으로 본다). 점으로 시작하는 폴더(.trash 등)는 스킬이 아니라 보지 않는다.
+# .bak 이름 디렉터리는 -prune 으로 1건만 보고한다(하위 파일을 개별로 세지 않는다).
+# -name 으로 거르는 이유 = -path 는 스킬 루트 경로 자체에 .bak 이 들어 있으면 전 파일이 걸린다.
+# ponytail: 바이트는 토큰의 대리값 / 실 토큰 계수 가능해지면 교정
+SK_WARN=15000; SK_HARD=20000
+SK_FIX="판정·금지는 위로, 가끔 쓰는 절차는 references/ 로"
+_tilde() { case "$1" in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}";; *) printf '%s' "$1";; esac; }
+sk_roots=("$HOME/.claude/skills")
+[ "$proj/.claude/skills" -ef "$HOME/.claude/skills" ] || sk_roots+=("$proj/.claude/skills")
+sk_big=0; sk_bak=0; sk_err=0
+for r in "${sk_roots[@]}"; do
+  [ -d "$r" ] || continue
+  # ponytail: 권한 비트만 본다(ACL·마운트 오류는 못 봄) / 업그레이드 = ls 의 stderr 를 아래 탐색 오류처럼 검사
+  [ -r "$r" ] && [ -x "$r" ] || { warn "스킬 루트 읽기 실패: $(_tilde "$r")"; sk_err=1; continue; }
+  for d in "$r"/*/; do
+    [ -d "$d" ] || continue
+    d="${d%/}"
+    # 스킬 루트 바로 아래의 통째 사본(<스킬>.bak*/)은 스킬로 검사하지 않고 옛 사본 1건으로 보고한다.
+    case "${d##*/}" in
+      *.bak*) sk_bak=1
+              warn "스킬 폴더 안 옛 사본(디렉터리 — 하위 전체를 1건으로): $(_tilde "$d") — grep 시 살아있는 지시로 오인될 수 있음(삭제 여부는 사용자 판단)"
+              continue;;
+    esac
+    if [ -f "$d/SKILL.md" ]; then
+      sz=$({ wc -c < "$d/SKILL.md"; } 2>/dev/null | tr -d ' ')
+      case "$sz" in
+        ''|*[!0-9]*) warn "SKILL.md 크기 측정 실패: $(_tilde "$d")/SKILL.md"; sk_err=1;;
+        *) if [ "$sz" -ge "$SK_HARD" ]; then
+             warn "[강경고] SKILL.md ${sz}B ≥${SK_HARD}B: $(_tilde "$d")/SKILL.md — $SK_FIX"; sk_big=1
+           elif [ "$sz" -ge "$SK_WARN" ]; then
+             warn "[경고] SKILL.md ${sz}B ≥${SK_WARN}B: $(_tilde "$d")/SKILL.md — $SK_FIX"; sk_big=1
+           fi;;
+      esac
+    fi
+    while IFS= read -r -d '' b; do
+      sk_bak=1
+      if [ -d "$b" ]; then k="디렉터리 — 하위 전체를 1건으로"; else k="파일"; fi
+      warn "스킬 폴더 안 옛 사본($k): $(_tilde "$b") — grep 시 살아있는 지시로 오인될 수 있음(삭제 여부는 사용자 판단)"
+    done < <(find -H "$d" -mindepth 1 \( -type d -name '*.bak*' -prune -print0 \) -o \( -name '*.bak*' -print0 \) 2>/dev/null)
+    # 위 find 는 stderr 를 버리므로, 못 읽은 하위 폴더가 있으면 같은 탐색을 한 번 더 돌려 오류 첫 줄만 알린다.
+    ferr=$(find -H "$d" -mindepth 1 -name '*.bak*' -prune -o -false 2>&1 >/dev/null | head -1)
+    [ -n "$ferr" ] && { warn "옛 사본 탐색 일부 실패: $(_tilde "$d") — ${ferr}"; sk_err=1; }
+  done
+done
+if [ "$sk_err" = 0 ]; then
+  [ "$sk_big" = 0 ] && ok "SKILL.md 전부 ${SK_WARN}B 미만"
+  [ "$sk_bak" = 0 ] && ok "스킬 폴더 안 옛 사본(*.bak*) 없음"
+fi
 
 echo "--- [F] 훅 로그 최근 BLOCK/deny(7일) ---"
 # 게이트가 막은 기록의 가시화 — BLOCK 이 찍혀도 아무도 tail 하지 않으면 죽은 관측이 된다(2026-08-13 감사 보완).

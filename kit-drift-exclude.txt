@@ -9,7 +9,7 @@
 #       선택 모듈 global/modules/team-seat/ 로 이식하고(공개 스냅샷에는 미포함), 라이브와의 대조는 doctor.sh [5d] 가 한다.
 #       (모듈 구성은 비공개 원본에만 있다)
 # 아래 두 줄: 팀 좌석(~/.claude-team) 환경 종속 조항 — 2026-10-02 사용자 승인으로 킷 제외.
-- **agy(Antigravity CLI)는 팀 좌석 전용·읽기 전용 래퍼(`~/.claude-team/bin/agy-ro.sh`)로만.**
+- **agy(Antigravity CLI)는 읽기 전용 래퍼(`~/.claude-team/bin/agy-ro.sh`)로만.**
 rules-rationale/agy-team-only-readonly.md
 # 아래 두 줄: 세션 모드(메인 + 팀 좌석 분담)도 팀 좌석(~/.claude-team) 환경 종속 — agy 조항과 같은 사유로 킷 제외.
 - **세션 모드 기본 = 단일 세션 + 팀 계정 좌석**

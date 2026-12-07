@@ -212,6 +212,7 @@ seed_marker
 ok "deny" "$(reminder_rc)" "마커가 SENTINEL 이면 짝 훅은 커밋을 막는다(양성 대조)"
 out=$(bash "$HOOK" --result "$TMP/ok.json" 2>&1); rc=$?
 ok "0" "$rc" "양성: reviewComplete=true·lensStatus 전부 ok·unverified 0 → exit 0"
+contains "$out" "rejected 는 대화 보고에 공개하세요 — 하한선 5항목에 걸리는 것은 전부, 나머지는 건수 + 상위 3건" "양성: verify 기각(rejected) 공개 안내"
 ok "$(date +%F) $EXPECT_HASH" "$(marker_now)" "기록 형식 '<YYYY-MM-DD> <staged diff sha256>' 유지"
 ok "pass" "$(reminder_rc)" "짝 훅이 이 마커로 통과한다(지문 계약 보존)"
 
@@ -286,6 +287,7 @@ ok "0" "$rc" "우회: --skip-reason → exit 0"
 ok "$(date +%F) $EXPECT_HASH" "$(marker_now)" "우회: 지문 계약 동일"
 ok "pass" "$(reminder_rc)" "우회: 짝 훅 통과"
 contains "$out" "사용자에게 알리세요" "우회: 사용자 통지 문구 출력"
+contains "$out" "'제목 | 파일 | 기각 사유 | 틀렸다면 비용' 한 줄씩 대화 보고에만" "우회: 오탐 처리 지적 공개 안내(대화 보고에만)"
 contains "$(cat "$LOG" 2>/dev/null)" "문서만 변경" "우회: 사유가 .review-marker.log 에 남는다"
 ok "1" "$(wc -l < "$LOG" | tr -d ' ')" "우회: 로그 1줄"
 
@@ -364,6 +366,7 @@ ok "0" "$rc" "builtin 양성: 빈 배열 → exit 0"
 ok "$(date +%F) $EXPECT_HASH" "$(marker_now)" "builtin 양성: 빈 배열 → 마커 기록(지문 계약 동일)"
 ok "pass" "$(reminder_rc)" "builtin 양성: 짝 훅 통과"
 contains "$out" "빌트인 지적 0건 — 리뷰 실패와 구분되지 않으니 사용자에게 보고" "builtin 양성: 빈 배열은 0건/실패 구분 불가 문구"
+contains "$out" "남긴 nit·pre_existing 은 '제목 | 파일 | 남긴 사유' 한 줄씩 대화 보고에" "builtin 양성: 남긴 nit·pre_existing 공개 안내"
 ok "gone" "$(gone "$F")" "builtin 양성: 결과 파일 삭제"
 ok "gone" "$(gone "$PENDING")" "builtin 양성: 통과 후 .review-pending 소거"
 
