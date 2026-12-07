@@ -682,16 +682,18 @@ ok "1" "$rc" "호환: 이전 형식 ng 줄 → 인덱스 모드 --result 거부"
 out=$(bash "$HOOK" --result "$TMP/ok.json" -a 2>&1); rc=$?
 ok "1" "$rc" "호환: 이전 형식 ng 줄 → -a 모드 --result 거부"
 
-# --help·짝 훅 문구 — 기본 = 워크플로, 빌트인 = 대체 엔진 안내, 호출 금지 문장 제거
+# --help·짝 훅 문구 — A티어 기본 = 빌트인, 워크플로 = 폴백 안내, 호출 금지 문장 제거
 out=$(bash "$HOOK" --help 2>/dev/null)
-contains "$out" "--result      = 리뷰 워크플로(commit-review.js) 결과 JSON 이 있을 때 — A티어 기본 엔진" "--help 가 워크플로를 A티어 기본 엔진으로 안내한다"
-contains "$out" "--begin → --builtin = 레포 규약이 빌트인 Skill(code-review)을 대체 엔진으로" "--help 가 빌트인 경로를 대체 엔진으로 안내한다"
+contains "$out" "--begin → --builtin = A티어 기본(빌트인 Skill(code-review) high" "--help 가 빌트인 경로를 A티어 기본으로 안내한다"
+contains "$out" "--result      = 리뷰 워크플로(commit-review.js) 결과 JSON 이 있을 때 — 빌트인을 쓸 수 없거나" "--help 가 워크플로를 폴백으로 안내한다"
+not_contains "$out" "대체 엔진" "--help 에 옛 대체 엔진 문구가 없다"
 contains "$out" 'Result 가 `(none)` 이면 `[]` 로 옮긴다' "N1: --help 가 (none) → [] 변환을 안내한다"
 seed_marker
 REASON="$(reminder_reason)"
 contains "$REASON" "bash .claude/hooks/mark-review.sh --begin" "짝 훅 deny 문구에 --begin 호출형이 있다"
 contains "$REASON" "bash .claude/hooks/mark-review.sh --builtin <결과 JSON 파일>" "짝 훅 deny 문구에 --builtin 호출형이 있다"
-contains "$REASON" "Skill(code-review)" "짝 훅 deny 문구가 빌트인 리뷰(대체 엔진)를 안내한다"
+contains "$REASON" "**A티어 기본 = 빌트인 리뷰**" "짝 훅 deny 문구가 빌트인 리뷰를 A티어 기본으로 안내한다"
+contains "$REASON" "**폴백 = 자체 리뷰 워크플로**" "짝 훅 deny 문구가 워크플로를 폴백으로 안내한다"
 not_contains "$REASON" "호출 금지" "짝 훅 deny 문구에 빌트인 호출 금지 문장이 없다"
 contains "$REASON" 'Result 가 `(none)` 이면 `[]` 로 옮기고' "N1: 짝 훅 deny 문구가 (none) → [] 변환과 폴백을 안내한다"
 

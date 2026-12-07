@@ -7,8 +7,8 @@
 #
 # 사용(판정 근거 플래그 없이 부르면 마커를 찍지 않는다. 언제 어느 쪽인지 = --help):
 #   bash .claude/hooks/mark-review.sh --begin                       (빌트인 리뷰 직전 — 리뷰 대상 지문을 .claude/.review-pending 에 기록)
-#   bash .claude/hooks/mark-review.sh --builtin <빌트인 결과 JSON 파일> (대체 엔진 = 빌트인 Skill(code-review) 결과 — --begin 뒤에만)
-#   bash .claude/hooks/mark-review.sh --result <리뷰 결과 JSON 파일>  (commit-review.js 워크플로 결과 — A티어 기본 엔진)
+#   bash .claude/hooks/mark-review.sh --builtin <빌트인 결과 JSON 파일> (빌트인 Skill(code-review) 결과 — A티어 기본 · --begin 뒤에만)
+#   bash .claude/hooks/mark-review.sh --result <리뷰 결과 JSON 파일>  (commit-review.js 워크플로 결과 — 폴백 · worktree 선실행)
 #   bash .claude/hooks/mark-review.sh --skip-reason "<리뷰를 생략했거나 결과 JSON 이 없는 사유>"
 #   위에 --amend|--all|-a 를 덧붙이면 워킹트리까지 커밋하는 경우의 지문으로 기록한다 — 현 인덱스를 임시 인덱스로
 #   복사해 `git add -u`(= commit -a 가 커밋 직전에 하는 일)를 한 뒤 그 `diff --cached` 지문을 찍는다. 층 A(git pre-commit)가
@@ -109,7 +109,7 @@ usage() {
 
   --begin       빌트인 리뷰 직전에 현재 스테이징 지문을 .claude/.review-pending 에 기록한다(마커는 찍지 않음).
   --builtin     빌트인 Skill(code-review) 결과 JSON 배열을 그대로 저장한 파일 — 임시 디렉터리(mktemp, ${TMPDIR:-/tmp}) 아래,
-                레포 작업 트리 밖. 빌트인 Result 가 `(none)` 이면 `[]` 로 옮긴다. 그 밖의 배열 아닌 텍스트 = 리뷰 실패 → 기본 엔진(워크플로 → --result)으로 리뷰.
+                레포 작업 트리 밖. 빌트인 Result 가 `(none)` 이면 `[]` 로 옮긴다. 그 밖의 배열 아닌 텍스트 = 리뷰 실패 → 폴백(워크플로 → --result).
                 --begin 지문 == 현재 지문 · 파일이 --begin 뒤에 쓰임 · 원소 severity 가 important/nit/pre_existing 뿐 ·
                 important 0건 · 이 지문에 builtin-ng 기록 없음일 때만 마커를 찍는다. 결과 배열로 판독된 파일은 판정 뒤 지운다.
   --result      commit-review.js(워크플로)가 돌려준 결과를 그대로 저장한 JSON 파일.
@@ -120,9 +120,9 @@ usage() {
   --amend|--all|-a  commit -a·--amend 처럼 워킹트리 추적 변경까지 커밋할 때 그 지문으로 찍는다(--begin·--builtin 에도 같이).
 
 언제:
-  --result      = 리뷰 워크플로(commit-review.js) 결과 JSON 이 있을 때 — A티어 기본 엔진.
-  --begin → --builtin = 레포 규약이 빌트인 Skill(code-review)을 대체 엔진으로 고른 경우(high, 소형 A 는 low). important 가 나오면 수리 → git add → --begin 부터 다시.
-                결과가 JSON 배열(또는 `(none)`)이 아니면 기본 엔진(--result)으로 리뷰한다.
+  --begin → --builtin = A티어 기본(빌트인 Skill(code-review) high, 소형 A 는 low). important 가 나오면 수리 → git add → --begin 부터 다시.
+  --result      = 리뷰 워크플로(commit-review.js) 결과 JSON 이 있을 때 — 빌트인을 쓸 수 없거나 결과가 JSON 배열(또는 `(none)`)이 아닐 때의 폴백.
+                worktree 선실행(wt-prereview.sh)도 이 경로다(Workflow args.repo → --result).
   --skip-reason = 결과 JSON 이 없는 리뷰(B티어 인라인 셀프리뷰·소형 델타 인라인)·사용자가 리뷰 생략을 지시·문서/설정만 변경·빌트인 important 를 오탐으로 판단했을 때.
 USAGE
 }
@@ -371,7 +371,7 @@ if [ "$mode" = builtin ]; then
     {
       echo "[빌트인 결과 판정 불가] 마커를 찍지 않습니다(결과 배열로 판독되지 않아 파일은 지우지 않습니다 — 비밀이 들어 있을 수 있으니 직접 지우세요: $_breal)."
       echo "  통과 형식: 파일 안 JSON 값 하나 · 최상위 배열 · 모든 원소가 객체이고 severity ∈ important/nit/pre_existing."
-      echo "  빌트인 Result 가 \`(none)\` 이면 \`[]\` 로 옮기세요. 그 밖의 배열 아닌 텍스트는 리뷰 실패 — 결과를 '지적 0건'으로 읽지 말고 기본 엔진(commit-review.js → --result)으로 리뷰하세요."
+      echo "  빌트인 Result 가 \`(none)\` 이면 \`[]\` 로 옮기세요. 그 밖의 배열 아닌 텍스트는 리뷰 실패 — 결과를 '지적 0건'으로 읽지 말고 폴백(commit-review.js → --result)으로 리뷰하세요."
     } >&2
     exit 1
   fi
