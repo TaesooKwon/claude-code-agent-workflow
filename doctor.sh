@@ -226,6 +226,34 @@ else
         b="$(basename "$f")"; [ -e "$TEAM/bin/$b" ] || continue
         cmp -s "$f" "$TEAM/bin/$b" || w5d "좌석 bin 내용이 패키지와 다름: ~/.claude-team/bin/$b"
       done
+      # agy 심 — 래퍼를 설치한 머신만. 심이 없거나 깨지면 셸이 다음 PATH 항목(실바이너리)을 조용히 실행한다(fail-open).
+      #   ~/.zshrc 는 읽기만 하고 건수만 낸다(내용 미출력). 표지 줄 = 정확 일치 · 판정 = 마지막 표지 줄 뒤에 빈 줄·주석 밖의 줄이 없음(허용 목록).
+      #   사람 셸의 command -v agy 는 보지 않는다(doctor 셸 ≠ Claude Bash 스냅샷 — 세션 PATH 는 래퍼가 실행마다 경고한다).
+      # ponytail: ~/.zlogin 등 .zshrc 뒤에 읽히는 rc 의 PATH 변경은 보지 않는다 / 업그레이드 경로 = 같은 허용 목록 판정을 그 파일들에도
+      if [ -f "$MOD/shims/agy" ] && [ -e "$TEAM/bin/agy-ro.sh" ]; then
+        sh_l="$DEST/shims/agy"
+        if [ ! -f "$sh_l" ]; then w5d "agy 심 미설치: ~/.claude/shims/agy (INSTALL.md 3b단계)"
+        else
+          [ -x "$sh_l" ] || w5d "agy 심 실행권한 없음: ~/.claude/shims/agy (chmod 755 — 없으면 셸이 실바이너리를 실행한다)"
+          cmp -s "$MOD/shims/agy" "$sh_l" || w5d "agy 심 내용이 패키지와 다름: ~/.claude/shims/agy (어느 쪽이 신형인지 사람이 판정)"
+        fi
+        zl='export PATH="$HOME/.claude/shims:$PATH"  # claude-agy-shim'
+        zn=0; [ -f "$HOME/.zshrc" ] && zn=$(awk -v L="$zl" '$0 == L { m = NR } END { print m + 0 }' "$HOME/.zshrc" 2>/dev/null)
+        if [ "${zn:-0}" = 0 ]; then w5d "~/.zshrc 에 agy 심 PATH 표지 줄 없음 — 심이 PATH 에 안 들어간다(INSTALL.md 3b단계)"
+        else
+          za=$(awk -v n="$zn" 'NR > n && $0 !~ /^[[:space:]]*(#|$)/ { c++ } END { print c + 0 }' "$HOME/.zshrc" 2>/dev/null)
+          [ "${za:-0}" = 0 ] || w5d "~/.zshrc 의 agy 심 PATH 줄 뒤에 유효 줄 ${za}개 — 심이 가려질 수 있다(표지 줄을 맨 끝으로, INSTALL.md 3b단계)"
+        fi
+      fi
+      # 사후 감사 — 감사 스크립트와 로그 폴더가 있으면 최근 7일 래퍼 밖 print 실행을 본다(읽기 전용 · 경보 = 경고)
+      if [ -f "$TEAM/bin/agy-audit.py" ] && [ -d "$HOME/.gemini/antigravity-cli/log" ]; then
+        aout=$(python3 -I "$TEAM/bin/agy-audit.py" 2>&1); arc=$?
+        case $arc in
+          0) ;;
+          1) w5d "래퍼 밖 실행 경보 — $(printf '%s\n' "$aout" | head -1) · 상세 = python3 -I ~/.claude-team/bin/agy-audit.py" ;;
+          *) w5d "사후 감사 실행 실패(종료코드 $arc) — $(printf '%s\n' "$aout" | head -1)" ;;
+        esac
+      fi
     fi
     # 전역 조항 — 킷판에 없는 「추가」 조항 머리가 라이브 CLAUDE.md 에 있는가(bootstrap 재실행으로 지워졌는지)
     if [ -f "$MOD/claude-md-clauses.md" ] && [ -f "$DEST/CLAUDE.md" ]; then

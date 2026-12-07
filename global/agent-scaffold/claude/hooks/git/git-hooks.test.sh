@@ -17,11 +17,13 @@ run=0; passed=0
 GIT=git
 TOKEN="ghp_$(printf 'A%.0s' $(seq 1 36))"     # 시크릿 게이트 1차 패턴(가짜 값)
 
-# 미러 원본 = 이 .claude 의 hooks(하위 전부)·scripts(최상위 파일). GIT_HOOKS_TEST_BASE(다른 .claude 경로)를 주면
-# 그 hooks·scripts 를 먼저 깔고 이 .claude 를 덮는다 — 일부 파일만 담은 스테이징 사본을 실레포 의존 파일과 함께 돌릴 때.
+# 미러 원본 = 이 .claude 의 hooks(하위 전부, 레포 정책 파일 git/gates.local 제외)·scripts(최상위 파일). GIT_HOOKS_TEST_BASE
+# (다른 .claude 경로)를 주면 그 hooks·scripts 를 먼저 깔고 이 .claude 를 덮는다 — 일부 파일만 담은 스테이징 사본을 실레포
+# 의존 파일과 함께 돌릴 때, 또는 이 레포가 기본 게이트 일부를 설치하지 않았을 때(사전 점검이 안내한다).
+# 케이스는 기본 게이트 목록을 전제한다 — gates.local 시나리오는 아래 gates.local 절이 레포마다 스스로 쓴다.
 MIRROR="$WORK/.claude-mirror"; mkdir -p "$MIRROR/hooks" "$MIRROR/scripts"
-_fill_mirror() { # $1=.claude 경로 — 백업 사본(*.bak*)은 싣지 않는다
-  [ -d "$1/hooks" ] && (cd "$1/hooks" && find . -type f ! -name '*.bak*' -print0 | while IFS= read -r -d '' f; do
+_fill_mirror() { # $1=.claude 경로 — 백업 사본(*.bak*)·레포 게이트 목록(git/gates.local)은 싣지 않는다
+  [ -d "$1/hooks" ] && (cd "$1/hooks" && find . -type f ! -name '*.bak*' ! -path ./git/gates.local -print0 | while IFS= read -r -d '' f; do
     mkdir -p "$MIRROR/hooks/$(dirname "$f")" && cp -p "$f" "$MIRROR/hooks/$f"; done)
   [ -d "$1/scripts" ] && find "$1/scripts" -maxdepth 1 -type f ! -name '*.bak*' -exec cp -p {} "$MIRROR/scripts/" \;
   return 0
@@ -33,6 +35,14 @@ fi
 _fill_mirror "$SRC_CLAUDE"
 [ -f "$MIRROR/scripts/install-git-hooks.sh" ] && [ -f "$MIRROR/hooks/git/pre-commit" ] \
   || { echo "미러에 설치 스크립트·디스패처 없음 — 실행하지 않았다"; exit 2; }
+# 사전 점검 = 케이스가 전제하는 훅·lib + 디스패처의 기본 게이트(GATES= 줄에서 읽는다) — 하나라도 없으면 시험하지 않는다.
+_need=$(sed -n 's/^ *GATES="\([^"$]*\)"$/\1/p' "$MIRROR/hooks/git/pre-commit" | tr ' ' '\n' | sed '/^$/d; s/$/.sh/' | sort -u)
+[ -n "$_need" ] || { echo "디스패처에서 기본 게이트 목록(GATES=)을 읽지 못함 — 실행하지 않았다"; exit 2; }
+_miss=""
+for _f in $_need mark-review.sh git-hooks-check.sh lib/git-cmd.sh lib/review-diff.sh lib/gates-local.sh; do
+  [ -f "$MIRROR/hooks/$_f" ] || _miss="$_miss $_f"
+done
+[ -z "$_miss" ] || { echo "미러에 훅 없음:$_miss — 이 레포가 설치하지 않은 훅이면 GIT_HOOKS_TEST_BASE=<킷 원본의 .claude(global/agent-scaffold/claude)> 를 주라 — 실행하지 않았다"; exit 2; }
 
 _mkrepo() { # $1=이름 → 경로. .claude 미러 + 초기 커밋 + 층 A 설치.
   local r="$WORK/$1"
