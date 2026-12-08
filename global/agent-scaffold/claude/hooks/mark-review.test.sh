@@ -49,6 +49,8 @@ git -C "$REPO" config core.hooksPath "$TMP/no-such-hooks"
 printf 'base\n' > "$REPO/a.txt"
 git -C "$REPO" add a.txt
 git -C "$REPO" commit -q -m "base"
+# --begin·--builtin 은 셸 작업 디렉터리의 git 최상위 == proj 최상위를 요구한다(실행 위치 검사) — 기본 위치 = 시험 레포.
+cd "$REPO" || { echo '시험 레포로 이동 실패 — 실행하지 않았다'; exit 2; }
 
 # 커밋 명령 문구(짝 훅에 먹일 stdin JSON 용) — 파일 안에서만 조립한다.
 COMMIT_CMD="git commit -m 'x'"
@@ -737,6 +739,31 @@ _ri=$(git -C "$RR" rev-parse --path-format=absolute --git-path index)
 ok "644" "$(stat -c %a "$_ri" 2>/dev/null || stat -f %Lp "$_ri")" "(전제) A1: 원본 인덱스 권한 0644"
 ( export CLAUDE_PROJECT_DIR="$RR" PATH="$TMP/gshim:$PATH"; cd "$RR" && bash "$HOOK" --begin -a >/dev/null 2>&1 )
 ok "600" "$(head -1 "$PERMLOG" 2>/dev/null)" "A1: -a 지문용 임시 인덱스 권한 = 0600"
+
+# W1~W4: 실행 위치 검사 — PWD 의 git 최상위 ≠ proj 최상위(또는 git 밖)면 --begin·--builtin 거부, 마커·pending 무변경.
+OTHER="$TMP/other"; git -C "$TMP" init -q other
+NOGIT=$(mktemp -d "${TMPDIR:-/tmp}/mark-review-nogit.XXXXXX"); trap 'rm -rf "$TMP" "$NOGIT"' EXIT
+git -C "$NOGIT" rev-parse --show-toplevel >/dev/null 2>&1; ok "128" "$?" "(전제) W3: 임시 디렉터리는 git 밖"
+stage_change w; seed_marker; rm -f "$PENDING"; EXPECT_W=$(expect_staged_hash)
+out=$(cd "$OTHER" && bash "$HOOK" --begin 2>&1); rc=$?
+ok "1" "$rc" "W1: 다른 레포에서 --begin → 거부"
+contains "$out" "빌트인 리뷰 대상이 커밋할 작업 트리라는 보증이 없다" "W1: 거부 안내(Workflow → --result)"
+ok "gone" "$(gone "$PENDING")" "W1: 거부 → .review-pending 미기록"
+bash "$HOOK" --begin >/dev/null 2>&1; P0=$(cat "$PENDING" 2>/dev/null)
+F=$(bfile '[]')
+out=$(cd "$OTHER" && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
+ok "1" "$rc" "W2: 다른 레포에서 --builtin → 거부"
+contains "$out" "worktree 커밋은 Workflow" "W2: 거부 안내"
+ok "2000-01-01 SENTINEL" "$(marker_now)" "W2: 거부 → 마커 불변"
+ok "$P0" "$(cat "$PENDING" 2>/dev/null)" "W2: 거부 → .review-pending 불변"
+out=$(cd "$NOGIT" && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
+ok "1" "$rc" "W3: git 밖에서 --builtin → 거부(fail-closed)"
+ok "2000-01-01 SENTINEL" "$(marker_now)" "W3: 거부 → 마커 불변"
+rm -f "$F"
+mkdir -p "$REPO/sub"; F=$(bfile '[]')
+out=$(cd "$REPO/sub" && bash "$HOOK" --begin 2>&1 && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
+ok "0" "$rc" "W4: proj 하위 디렉터리에서 --begin → --builtin → 통과"
+ok "$(date +%F) $EXPECT_W" "$(marker_now)" "W4: 마커 = 현재 스테이징 지문"
 
 echo
 echo "Tests run: $run, Passed: $pass"

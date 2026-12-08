@@ -49,6 +49,7 @@
 #      결과 형식만 바꿔 통과시키지 못하게. 그 지문에서 남는 길은 수리 후 재리뷰 또는 --skip-reason.
 #
 # --builtin 통과 조건(**허용 목록**):
+#   ⓪ 셸 작업 디렉터리의 git 최상위 == proj 최상위(실경로 비교 — --begin 도 같은 검사 · 아래 「실행 위치 검사」)
 #   ① 결과 파일 = 정규 파일(심볼릭 링크 불가) · 임시 디렉터리(${TMPDIR:-/tmp}·/tmp·/private/tmp 의 실경로) 아래 ·
 #      레포 작업 트리 밖이고 같은 git common dir 의 다른 작업 트리(linked worktree)도 아니며, 어떤 git 작업 트리 안도 아님
 #      (임시 디렉터리 아래 다른 레포의 추적 파일을 지우지 않게). 위치 판정은 문자열 접두가 아니라
@@ -70,6 +71,12 @@
 #   업그레이드 = PostToolUse(Skill) 훅으로 결과를 직접 캡처(미검증).
 # ponytail: 빈 배열 = "다 봤는데 0건"과 "리뷰 실패로 0건"을 구분하지 못한다(빌트인 결과에 완결성 신호가 없다) /
 #   업그레이드 = 빌트인이 완결성 필드를 내면 허용 목록에 추가. 지금은 통과시키되 사용자 보고 문구를 낸다.
+#
+# 실행 위치 검사(--begin·--builtin): 셸 작업 디렉터리(PWD)의 git 최상위가 proj 최상위와 다르거나 PWD 가 git 밖이면 거부한다 —
+#   빌트인 리뷰 대상이 커밋할 작업 트리라는 보증이 없어, 다른 작업 트리(linked worktree 등)의 지문에 그 트리를 보지 않은 리뷰로 마커가 찍히지 않게.
+#   worktree 커밋은 Workflow(args.repo = 그 작업 트리) → --result. 절차 거부라 마커·pending 을 건드리지 않는다.
+# ponytail: 셸 PWD 는 세션 cwd 의 근사다(Bash 도구에서 cd 하면 바뀐다) — `cd <wt> &&` 접두로 셸 PWD 를 맞추면 통과한다. 빌트인
+#   리뷰 대상이 그 작업 트리라는 보증은 여전히 없으므로 worktree 커밋은 규약(게이트 안내)대로 Workflow → --result / 업그레이드 = 빌트인 결과에 리뷰 대상 경로 기록 후 대조.
 #
 # 미스테이징 겹침 검사(--begin·--builtin): 스테이징 경로 중 워킹트리에 미스테이징 변경이 더 있는 경로가 있으면 거부한다 —
 #   빌트인은 워킹트리 diff 를 읽으므로 그 경로는 리뷰한 내용과 커밋될 내용이 다르다.
@@ -110,6 +117,7 @@ usage() {
   --begin       빌트인 리뷰 직전에 현재 스테이징 지문을 .claude/.review-pending 에 기록한다(마커는 찍지 않음).
   --builtin     빌트인 Skill(code-review) 결과 JSON 배열을 그대로 저장한 파일 — 임시 디렉터리(mktemp, ${TMPDIR:-/tmp}) 아래,
                 레포 작업 트리 밖. 빌트인 Result 가 `(none)` 이면 `[]` 로 옮긴다. 그 밖의 배열 아닌 텍스트 = 리뷰 실패 → 폴백(워크플로 → --result).
+                셸 작업 디렉터리의 git 최상위 == 대상 작업 트리 최상위(--begin 도 같음 — worktree 커밋은 Workflow → --result) ·
                 --begin 지문 == 현재 지문 · 파일이 --begin 뒤에 쓰임 · 원소 severity 가 important/nit/pre_existing 뿐 ·
                 important 0건 · 이 지문에 builtin-ng 기록 없음일 때만 마커를 찍는다. 결과 배열로 판독된 파일은 판정 뒤 지운다.
   --result      commit-review.js(워크플로)가 돌려준 결과를 그대로 저장한 JSON 파일.
@@ -177,6 +185,16 @@ if [ "$mode_count" -eq 0 ]; then
   echo "리뷰 결과(--builtin·--result)도 생략 사유(--skip-reason)도 없습니다 — 마커를 찍지 않습니다." >&2
   usage
   exit 1
+fi
+
+# 실행 위치 검사(이유는 헤더 「실행 위치 검사」) — 절차 거부: 마커·pending 무변경.
+if [ "$mode" = begin ] || [ "$mode" = builtin ]; then
+  _pwd_top=$(git -C "$PWD" rev-parse --show-toplevel 2>/dev/null) && _pwd_top=$(cd "$_pwd_top" 2>/dev/null && pwd -P) || _pwd_top=""
+  _proj_top=$(git -C "$proj" rev-parse --show-toplevel 2>/dev/null) && _proj_top=$(cd "$_proj_top" 2>/dev/null && pwd -P) || _proj_top=""
+  if [ -z "$_pwd_top" ] || [ -z "$_proj_top" ] || [ "$_pwd_top" != "$_proj_top" ]; then
+    echo "빌트인 리뷰 대상이 커밋할 작업 트리라는 보증이 없다 — 셸 작업 디렉터리의 git 최상위(${_pwd_top:-git 밖})가 마커 대상 작업 트리(${_proj_top:-판정 불가})와 달라 거부합니다. worktree 커밋은 Workflow(args.repo = 그 작업 트리) → --result 로 찍으세요(마커·pending 은 그대로)." >&2
+    exit 1
+  fi
 fi
 
 _tmpidx=""

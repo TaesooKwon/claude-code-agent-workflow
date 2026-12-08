@@ -48,9 +48,13 @@ _commit "$WT"; rc=$?
 _ok "T1 worktree 커밋 + 마커 없음 → 리뷰 게이트 차단" "$([ $rc = 1 ] && _blocked_by_review; echo $?)" "rc=$rc"
 WT_P=$(cd "$WT" && pwd -P)
 _ok "T4 worktree 거부 안내에 worktree 마커 레시피" "$(printf '%s' "$ERR" | grep -qE "CLAUDE_PROJECT_DIR='($WT|$WT_P)'"; echo $?)" "$(printf '%s' "$ERR" | grep -o 'CLAUDE_PROJECT_DIR=[^ ]*' | head -1)"
-for _m in --begin --builtin --skip-reason; do
+for _m in --result --skip-reason; do
   _ok "T4b worktree 거부 안내의 ${_m} 도 CLAUDE_PROJECT_DIR 전체 호출형" "$(printf '%s' "$ERR" | grep -qE "CLAUDE_PROJECT_DIR='($WT|$WT_P)' bash '[^']+' ${_m}"; echo $?)"
 done
+# worktree 커밋 = 규약상 Workflow → --result — 빌트인 리뷰 대상이 커밋할 작업 트리라는 보증이 없어, worktree 마커를 빌트인으로 찍는 호출형을 안내하면 리뷰 없는 마커 경로가 된다.
+_ok "T4c worktree 거부 안내에 worktree 대상 빌트인 호출형(--begin·--builtin) 없음" "$(printf '%s' "$ERR" | grep -qE "CLAUDE_PROJECT_DIR='($WT|$WT_P)' bash '[^']+' --(begin|builtin)" && echo 1 || echo 0)"
+_ok "T4d worktree 거부 안내 = 워크플로(args.repo)" "$(printf '%s' "$ERR" | grep -qF "Workflow, args.repo = " ; echo $?)"
+_ok "T4e worktree 거부 안내의 --skip-reason 은 조건·사용자 보고 의무와 함께" "$(printf '%s' "$ERR" | grep -qF "리뷰 생략 근거(사용자 지시·문서/설정만 변경·지적을 오탐으로 판단)가 있을 때만" && printf '%s' "$ERR" | grep -qF "그 판단과 사유를 사용자에게 알리세요"; echo $?)"
 
 printf 'plain main\n' > "$M/q.txt"; git -C "$M" add q.txt
 CLAUDE_PROJECT_DIR="$M" bash "$MR" --skip-reason test >/dev/null 2>&1
