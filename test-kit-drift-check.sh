@@ -348,5 +348,37 @@ d=$(fresh ta16); ka "$d"; printf '#!/usr/bin/env bash\n# 주석뿐\n' > "$(rag "
 printf 'git/pre-push b96a346ec546a0df9e5aaa6e3b9fab3f d41d8cd98f00b204e9800998ecf8427e # 빈 입력 등록 시도\n' > "$d/proj/.claude/kit-drift-accepted.txt"
 o=$(run "$d"); chk "TA16 빈 입력 해시 지문 → 여전히 보고" "로직 차이 1: git/pre-push" "$o"
 chk "TA16 등록 안내 줄에 등록 불가 표기" "git/pre-push b96a346ec546a0df9e5aaa6e3b9fab3f d41d8cd98f00b204e9800998ecf8427e (등록 불가 — 레포 본문이 비었거나 읽을 수 없음" "$o"
+# TO1~TO5 레포 CLAUDE.md 폐기 리뷰 엔진 문구 — 레포 층과 같은 빈도로 줄 번호만 보고(줄 내용 미출력), 훅 차이 0 이어도 낸다.
+#   ko = 킷·레포 훅 동일(차이 0) 상태를 만든다. 폐기 문구 변형 = 「스킬 자체는 호출 금지」·「스킬 호출 금지」(OBS_RE 가 받는 말씨).
+ko() { mkdir -p "$1/home/.claude/agent-scaffold/claude/hooks" "$1/proj/.claude/hooks"
+  echo 'echo 같음' > "$1/home/.claude/agent-scaffold/claude/hooks/x.sh"; cp "$1/home/.claude/agent-scaffold/claude/hooks/x.sh" "$1/proj/.claude/hooks/x.sh"; }
+OB1='- 리뷰 절 ⚠️**빌트인 `code-review` 스킬 자체는 호출 금지**(비밀토큰QZ7)'
+OB2='  - ⚠️**빌트인 `code-review` 스킬 호출 금지**(`disable-model-invocation`)'
+d=$(fresh to1); ko "$d"; printf '# 제목\n본문\n%s\n끝\n' "$OB1" > "$d/proj/CLAUDE.md"; o=$(run "$d")
+chk "TO1 차이 0 + 폐기 문구 → ctx 줄 번호" "[킷 규약 잔존] proj CLAUDE.md 3행 = 폐기된 리뷰 엔진 문구" "$(ac "$o")"
+chk "TO1 ctx 교체 정본" "~/.claude/agent-scaffold/CLAUDE.md.tmpl 의 「커밋 전 코드리뷰」 절" "$(ac "$o")"
+chk "TO1 ctx 전제 미충족(mark-review.sh 없음)" "전제 미충족 — 이 레포 .claude/hooks/mark-review.sh 에 --builtin 이 없다" "$(ac "$o")"
+chk "TO1 ctx 승인 후 실행" "제안만 하고 사용자 승인 후 실행." "$(ac "$o")"
+chk "TO1 msg 한 줄 요약" '[킷 규약 잔존] proj: CLAUDE.md 에 폐기된 리뷰 엔진 문구 1줄 — 처리하려면 "CLAUDE.md 리뷰 절 교체 제안해"' "$(sm "$o")"
+[ "$(sm "$o" | grep -c .)" = 1 ] && { pass=$((pass+1)); echo "PASS TO1 msg 한 줄"; } || { fail=$((fail+1)); echo "FAIL TO1 msg 줄 수 $(sm "$o" | grep -c .)"; }
+printf '%s' "$o" | grep -qF '비밀토큰QZ7' && { fail=$((fail+1)); echo "FAIL TO1 줄 내용 노출"; } || { pass=$((pass+1)); echo "PASS TO1 줄 내용 미출력"; }
+printf '%s' "$o" | grep -qF '[킷 드리프트]' && { fail=$((fail+1)); echo "FAIL TO1 차이 0 인데 드리프트 절"; } || { pass=$((pass+1)); echo "PASS TO1 드리프트 절 없음"; }
+d=$(fresh to1b); ko "$d"; printf '%s\n' 'echo "--builtin <결과>"' > "$d/home/.claude/agent-scaffold/claude/hooks/mark-review.sh"
+cp "$d/home/.claude/agent-scaffold/claude/hooks/mark-review.sh" "$d/proj/.claude/hooks/mark-review.sh"; printf '%s\n' "$OB2" > "$d/proj/CLAUDE.md"
+o=$(run "$d"); chk "TO1b 옛 변형 + --builtin 지원 → 전제 충족" "[킷 규약 잔존] proj CLAUDE.md 1행" "$(ac "$o")"
+chk "TO1b 전제 충족 문구" "전제 충족 — 이 레포 .claude/hooks/mark-review.sh 가 --builtin 을 지원한다" "$(ac "$o")"
+d=$(fresh to2); ko "$d"; echo 'echo 레포' > "$d/proj/.claude/hooks/x.sh"; printf '머리\n%s\n중간\n%s\n' "$OB1" "$OB2" > "$d/proj/CLAUDE.md"; o=$(run "$d")
+chk "TO2 차이 있음 → 기존 ctx" "로직 차이 1: x.sh" "$(ac "$o")"; chk "TO2 ctx 에 잔존 줄" "proj CLAUDE.md 2,4행 = 폐기된 리뷰 엔진 문구" "$(ac "$o")"
+chk "TO2 msg 기존 줄" "[킷 드리프트] proj: 로직 차이 1 · 킷에만 0 · 레포에만 0" "$(sm "$o")"; chk "TO2 msg 잔존 줄" "폐기된 리뷰 엔진 문구 2줄" "$(sm "$o")"
+printf '%s' "$o" | jq -e . >/dev/null 2>&1 && { pass=$((pass+1)); echo "PASS TO2 JSON 유효"; } || { fail=$((fail+1)); echo "FAIL TO2 JSON 무효"; }
+d=$(fresh to3); ko "$d"; { sed -n '/커밋 전 코드리뷰/p' "$KITROOT/global/agent-scaffold/CLAUDE.md.tmpl"; sed -n '/A티어 리뷰/p' "$KITROOT/CLAUDE.md"
+  printf '%s\n' '근접 음성: 빌트인 code-review 스킬 호출 금지(백틱 없음)' '근접 음성: 빌트인 `code-review` 스킬 호출(금지 아님)'; } > "$d/proj/CLAUDE.md"
+[ -s "$d/proj/CLAUDE.md" ] && chk "TO3 현행 템플릿·킷 문구 + 근접 음성 → 무출력" empty "$(run "$d")" || { fail=$((fail+1)); echo "FAIL TO3 현행 문구 추출 실패"; }
+d=$(fresh to4); ko "$d"; chk "TO4 CLAUDE.md 없음 + 차이 0 → 무출력" empty "$(run "$d")"
+d=$(fresh to4b); ko "$d"; echo 'echo 레포' > "$d/proj/.claude/hooks/x.sh"; o=$(sm "$(run "$d")")
+chk "TO4b CLAUDE.md 없음 + 차이 → 기존 msg" "[킷 드리프트] proj: 로직 차이 1 · 킷에만 0 · 레포에만 0 — 처리하려면" "$o"
+[ "$(printf '%s\n' "$o" | grep -c .)" = 1 ] && { pass=$((pass+1)); echo "PASS TO4b msg 한 줄(잔존 줄 없음)"; } || { fail=$((fail+1)); echo "FAIL TO4b msg 줄 수"; }
+d=$(fresh to5); ko "$d"; printf '%s\n' "$OB1" > "$d/proj/CLAUDE.md"
+chk "TO5 첫 세션 → 보고" "폐기된 리뷰 엔진 문구 1줄" "$(sm "$(run "$d")")"; chk "TO5 같은 날 두 번째 → 무출력" empty "$(run "$d")"
 echo "합계 PASS $pass / FAIL $fail"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]

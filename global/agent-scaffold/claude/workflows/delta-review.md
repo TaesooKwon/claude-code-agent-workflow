@@ -44,7 +44,7 @@
    |---|---|---|---|
 
 3. BLOCK/HIGH 는 수리 → `git add` → 이 템플릿의 **델타 재리뷰 모드**로 1회 더. MED/LOW 는 수리하거나 사유를 적고 남긴다.
-   **주석 지적의 수리는 단언을 지우는 방향이 기본**이다 — 역할·불변식만 남기고 새 사실(전칭·범위·다른 파일 동작)을 들이지 않는다. 수리를 `git add` 하기 전에 `bash .claude/scripts/comment-selfcheck.sh --repair` 로 새로 쓴 문장(ⓓ)을 본다. [[comment-asserts-facts-outside-the-code]]
+   **주석 지적의 수리는 단언을 지우는 방향이 기본**이다 — 역할·불변식만 남기고 새 사실(전칭·범위·다른 파일 동작)을 들이지 않는다. 수리를 `git add` 하기 전에 새로 쓴 문장(ⓓ)을 본다 — `.claude/scripts/comment-selfcheck.sh` 를 둔 레포면 `bash .claude/scripts/comment-selfcheck.sh --repair` 로, 없으면 수기로. [[comment-asserts-facts-outside-the-code]]
    ⚠️**라운드 상한 2가지** — ⓐCONFIRMED 가 직전 라운드보다 **줄지 않으면** 그 자리에서 멈춘다 ⓑ**줄고 있더라도 3라운드를 넘기면 멈춘다**(단조 감소만으론 종료가 보장되지 않는다). 멈출 땐 라운드별 건수·내 수리가 만든 비율·선택지(범위 축소/설계 재시작/현 상태 커밋)를 사용자에게 보고한다. [[review-loop-divergence-stop]]
 4. **중간 라운드 테스트는 영향 모듈만**(`mvn test -pl <모듈> -am -Dmaven.repo.local=…`), **전량 총계는 마커 직전 1회**. E2E 위임은 변경 화면 + 직접 파급 1~2개까지(전체 회귀는 온디맨드).
 5. 빌드·단위테스트 총계 확인 → 마커 — **별도 Bash 호출** → 커밋. 빌트인으로 리뷰했으면 `mark-review.sh --builtin <결과 JSON 파일>`(리뷰 직전 `--begin`), 워크플로 결과면 `--result <리뷰 결과 JSON>`, 델타형이라 결과 JSON 이 없으면 `--skip-reason "<사유>"`(인자 없는 호출은 마커가 안 찍힌다).

@@ -12,6 +12,7 @@
 # 내용은 스크럽으로 달라지므로 조항 머리(`- **…**`) 집합과 근거 문서의 파일 집합·`## ` 절 수를 본다.
 # 층별 발화 빈도(일자 마커 = $HOME/.claude 아래 파일, 값 = 발화한 날짜):
 #  레포 층 = 프로젝트 경로·일자당 1회(.kit-drift-check<경로 slug>) — 킷 세션 여부와 무관.
+#   레포에 .claude/hooks 가 있으면 같은 빈도로 레포 CLAUDE.md 의 폐기된 리뷰 엔진 문구(OBS_RE)도 줄 번호로 보고한다 — 훅 차이가 0 이어도 낸다.
 #  전역 층 = 킷 세션(원본 체크아웃·그 worktree)에서 머신·일자당 1회(.kit-drift-check-global).
 #  킷 후보 큐 = 킷 세션은 큐에 줄이 있으면 매번 건수 줄(마커 없음) / 그 밖 세션은 적체 조건이 맞을 때 일자당 1회 알림(.kit-candidates-alert).
 #  좌석(CLAUDE_CONFIG_DIR 의 마지막 경로 성분 = .claude-team·.claude-api)은 모든 층을 끄고 마커도 건드리지 않는다 — 좌석은 드리프트를 고치지 않는다.
@@ -149,6 +150,38 @@ slug=$(printf '%s' "$proj" | sed 's#/#-#g')
 marker="$HOME/.claude/.kit-drift-check${slug}"
 [ -f "$marker" ] && [ "$(cat "$marker" 2>/dev/null)" = "$today" ] && finish "$gsec" "$gsum"
 printf '%s' "$today" > "$marker" 2>/dev/null || true
+# 레포명은 basename 의 제어문자(개행 포함)를 걷어 화면 한 줄을 지킨다.
+rname=$(basename "$proj" | tr -d '[:cntrl:]')
+# j2 <구분자> <앞> <뒤> — 둘 다 있으면 구분자로 잇고, 하나만 있으면 그것만.
+j2() { if [ -n "$2" ] && [ -n "$3" ]; then printf '%s%s%s' "$2" "$1" "$3"; else printf '%s' "$2$3"; fi; }
+
+# ── 레포 CLAUDE.md 폐기 문구 ── 빌트인 code-review 스킬 호출을 금지하던 옛 리뷰 절 문구(현행 문구 정본 = agent-scaffold CLAUDE.md.tmpl 의
+# 「커밋 전 코드리뷰」 절). 파일은 grep 으로 읽기만 하고 줄 번호(숫자)만 낸다 — 줄 내용은 출력하지 않는다. 못 읽으면 건너뛴다.
+# ponytail: OBS_RE 가 받는 말씨(`스킬 호출 금지`·`스킬 자체는 호출 금지`)에 맞는 줄을 잡고, 다른 말씨의 금지 문구는 못 본다
+#   / 업그레이드 = 변형이 새로 보이면 OBS_RE 에 대안을 더한다.
+OBS_RE='빌트인 `code-review` 스킬( 자체는)? 호출 금지'
+osec=''; osum=''
+if [ -f "$proj/CLAUDE.md" ]; then
+  olines=$(LC_ALL=C grep -anE "$OBS_RE" "$proj/CLAUDE.md" 2>/dev/null | cut -d: -f1)
+  case "$(printf '%s' "$olines" | tr '\n' ' ')" in *[!0-9\ ]*) olines='' ;; esac
+  if [ -n "$olines" ]; then
+    ocnt=$(cnt "$olines")
+    olist=$(printf '%s\n' "$olines" | head -n 20 | paste -sd, -)
+    [ "$ocnt" -gt 20 ] && olist="$olist 외"
+    # ponytail: --builtin 지원 판정 = 레포 mark-review.sh 에 그 문자열이 있는지만 본다(주석 언급도 충족으로 친다)
+    #   / 업그레이드 = `case` 분기 줄(`--builtin)`)을 찾는 정규식으로.
+    if [ -f "$R/mark-review.sh" ] && grep -qF -- '--builtin' "$R/mark-review.sh" 2>/dev/null; then
+      opre='전제 충족 — 이 레포 .claude/hooks/mark-review.sh 가 --builtin 을 지원한다'
+    else
+      opre='전제 미충족 — 이 레포 .claude/hooks/mark-review.sh 에 --builtin 이 없다: 훅 드리프트(mark-review.sh)를 킷 판으로 먼저 맞춘다'
+    fi
+    osec="[킷 규약 잔존] ${rname} CLAUDE.md ${olist}행 = 폐기된 리뷰 엔진 문구(빌트인 code-review 스킬 호출 금지).
+ 교체 정본 = ~/.claude/agent-scaffold/CLAUDE.md.tmpl 의 「커밋 전 코드리뷰」 절(레포 고유 값만 이 레포에 맞춘다).
+ ${opre}.
+ 제안만 하고 사용자 승인 후 실행."
+    osum="[킷 규약 잔존] ${rname}: CLAUDE.md 에 폐기된 리뷰 엔진 문구 ${ocnt}줄 — 처리하려면 \"CLAUDE.md 리뷰 절 교체 제안해\""
+  fi
+fi
 
 # norm <파일> [제외 정규식] [보존 정규식] → 걸러 낸 본문의 md5. 기본 제외 = 층 B 규칙(# 주석·대문자 무공백 대입 줄).
 #   보존 정규식이 있으면 제외에 걸려도 그 줄은 남긴다(층 A 의 본문 끝 표지 등).
@@ -277,7 +310,8 @@ if [ -d "$K/git" ] && [ -d "$R/git" ]; then
     else kit_only scripts/install-git-hooks.sh "$KS/install-git-hooks.sh" "$NRE_A" "$NKEEP_A"; fi
   fi
 fi
-[ ${#diffs[@]} -eq 0 ] && [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ] && [ "$arej" -eq 0 ] && finish "$gsec" "$gsum"
+[ ${#diffs[@]} -eq 0 ] && [ ${#missing[@]} -eq 0 ] && [ ${#extra[@]} -eq 0 ] && [ "$arej" -eq 0 ] \
+  && finish "$(j2 $'\n\n' "$osec" "$gsec")" "$(j2 $'\n' "$osum" "$gsum")"
 
 join() { local IFS=' '; echo "$*"; }
 # 킷 운영 안내(큐·라이브 scaffold)는 킷 운영 파일이 있는 설치에서만 낸다 — 없으면(공개 스냅샷 등) 일반 문구.
@@ -316,12 +350,7 @@ ctx="[킷 드리프트] $(basename "$proj") ↔ agent-scaffold 훅·워크플로
 $(printf '  %s\n' "${hashes[@]}")
  킷에만 있음 지문(키 MISSING 킷해시):
 $(printf '  %s\n' "${mhashes[@]}")"
-[ -n "$gsec" ] && ctx="$ctx
-
-$gsec"
-# 레포명은 basename 의 제어문자(개행 포함)를 걷어 화면 한 줄을 지킨다.
-rname=$(basename "$proj" | tr -d '[:cntrl:]')
+ctx=$(j2 $'\n\n' "$ctx" "$(j2 $'\n\n' "$osec" "$gsec")")
 msg="[킷 드리프트] ${rname}: 로직 차이 ${#diffs[@]} · 킷에만 ${#missing[@]} · 레포에만 ${#extra[@]}${rejn} — $NEXT"
-[ -n "$gsum" ] && msg="$msg
-$gsum"
+msg=$(j2 $'\n' "$msg" "$(j2 $'\n' "$osum" "$gsum")")
 finish "$ctx" "$msg"

@@ -760,8 +760,9 @@ out=$(cd "$NOGIT" && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
 ok "1" "$rc" "W3: git 밖에서 --builtin → 거부(fail-closed)"
 ok "2000-01-01 SENTINEL" "$(marker_now)" "W3: 거부 → 마커 불변"
 rm -f "$F"
-mkdir -p "$REPO/sub"; F=$(bfile '[]')
-out=$(cd "$REPO/sub" && bash "$HOOK" --begin 2>&1 && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
+# 결과 파일은 --begin 뒤에 만든다 — 먼저 만들면 그 사이 초가 넘어갈 때 결과 mtime < --begin 시각으로 거부된다(간헐 실패).
+mkdir -p "$REPO/sub"
+out=$(cd "$REPO/sub" && bash "$HOOK" --begin 2>&1 && F=$(bfile '[]') && bash "$HOOK" --builtin "$F" 2>&1); rc=$?
 ok "0" "$rc" "W4: proj 하위 디렉터리에서 --begin → --builtin → 통과"
 ok "$(date +%F) $EXPECT_W" "$(marker_now)" "W4: 마커 = 현재 스테이징 지문"
 
