@@ -112,6 +112,16 @@
             "statusMessage": "상시 로드 규약 크기 확인 중"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "__HOME__/.claude/hooks/korean-output-guard.sh",
+            "timeout": 15,
+            "statusMessage": "출력 언어(한국어) 확인 중"
+          }
+        ]
       }
     ],
     "PreToolUse": [
