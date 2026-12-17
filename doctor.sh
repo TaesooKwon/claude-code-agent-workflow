@@ -318,6 +318,34 @@ if [ -f "$DEST/settings.json" ] && command -v jq >/dev/null 2>&1; then
     miss="$(printf '%s\n' "$dm" | jq -Rr 'select(length > 0) as $m | ["Bash","mcp__example-real-db__q","mcp__example-prod-db__q","mcp__example-prd-db__q"] | map(select(test("^(" + $m + ")$") | not)) | .[]' 2>/dev/null | sort -u | tr '\n' ' ')"
     [ -z "$miss" ] && ok "destructive-cmd-ask matcher 가 Bash·운영 DB MCP(-db 규칙) 를 받음" \
       || warn "destructive-cmd-ask matcher 가 받지 않는 호출: ${miss}— 킷 matcher(Bash|mcp__.*-[Dd][Bb]__.*) 로 교체(bootstrap 의 matcher 교체 조건은 bootstrap-machine.sh 의 settings jq)"
+    # 실패 시 차단 — 등록(훅 객체)마다 onFailure 가 "block" 인가. 없으면 훅이 못 뜨거나 죽거나 시간 초과일 때 확인 없이 통과한다.
+    #   bootstrap 병합은 이미 있는 등록의 키를 바꾸지 않으므로 기존 머신엔 손으로 넣는다(확인 = bootstrap-machine.sh 의 settings jq).
+    nof="$(jq -r '[.hooks.PreToolUse[]?.hooks[]? | select((.command // "") | test("destructive-cmd-ask\\.sh")) | select(.onFailure != "block")] | length' "$DEST/settings.json" 2>/dev/null)"
+    [ "$nof" = 0 ] && ok "destructive-cmd-ask 등록이 실패 시 차단(onFailure=block)" \
+      || warn "destructive-cmd-ask 등록에 \"onFailure\": \"block\" 없음(${nof:-?}건) — 훅이 못 뜨거나 죽거나 시간 초과면 확인 없이 통과한다. 킷 템플릿 등록처럼 그 훅 객체에 추가"
+    # 등록이 가리키는 훅 파일 — command 안의 경로 토큰(~·$HOME·${HOME} 풀기)마다 실재, 그리고 실행권한은 그 토큰이 `bash <토큰>`·`sh <토큰>`
+    #   꼴이 아닌 자리(직접 실행 — hook-obs 래퍼의 `bash "$W" <토큰>`·폴백 `exec <토큰>`)에 한 번이라도 나올 때만 본다.
+    # ponytail: 공백이 든 경로는 토큰 추출이 못 다룬다(공백에서 끊긴다) / 그런 등록이 생기면 jq 로 command 를 셸 단어로 쪼개 판정한다.
+    dcmds="$(jq -r '.hooks.PreToolUse[]?.hooks[]? | (.command // "") | select(test("destructive-cmd-ask\\.sh"))' "$DEST/settings.json" 2>/dev/null)"
+    while IFS= read -r tok; do
+      [ -n "$tok" ] || continue
+      needx=0
+      while IFS= read -r dc; do
+        case "$dc" in *"$tok"*) ;; *) continue ;; esac
+        rest=${dc//bash $tok/}; rest=${rest//sh $tok/}
+        case "$rest" in *"$tok"*) needx=1 ;; esac
+      done <<EOF_DCC
+$dcmds
+EOF_DCC
+      hp=$tok
+      case "$hp" in "~/"*) hp="$HOME/${hp#\~/}" ;; '$HOME/'*) hp="$HOME/${hp#\$HOME/}" ;; '${HOME}/'*) hp="$HOME/${hp#\$\{HOME\}/}" ;; esac
+      if [ ! -f "$hp" ]; then warn "destructive-cmd-ask 등록이 가리키는 훅 파일 없음: ${hp/#$HOME/~}"
+      elif [ "$needx" = 1 ] && [ ! -x "$hp" ]; then warn "destructive-cmd-ask 훅 파일 실행권한 없음(등록이 직접 실행한다): ${hp/#$HOME/~}"
+      elif [ -x "$hp" ]; then ok "destructive-cmd-ask 훅 파일 실재·실행 가능(${hp/#$HOME/~})"
+      else ok "destructive-cmd-ask 훅 파일 실재(${hp/#$HOME/~} — 등록이 bash·sh 로 실행해 실행 비트 불필요)"; fi
+    done <<EOF_DCA
+$(printf '%s\n' "$dcmds" | grep -oE '[^ "'"'"']*destructive-cmd-ask\.sh' | sort -u)
+EOF_DCA
   fi
 else warn "settings.json/jq 없음 — destructive-cmd-ask 등록 확인 불가"; fi
 # 실명 반출 — 이 머신의 MCP 서버명 중 규칙상 운영 DB 인 이름이 킷(추적 + 미추적·무시 제외)에 있으면 경고. 이름만 다루고 접속정보는 읽지 않는다.
@@ -439,20 +467,6 @@ if [ -d "$PV" ]; then
   [ -d "$PV/node_modules" ] && ok "playwright node_modules 설치됨" || warn "playwright 의존 미설치 — 시각검증 쓰려면: (cd $PV && npm ci && npx playwright install chromium)"
 else warn "playwright-verify 스킬 없음"; fi
 
-echo "=== [8] Java LSP(jdtls, 선택) ==="
-SHIM="$HOME/.local/bin/jdtls"
-BREW_JDTLS=""
-for c in /opt/homebrew/bin/jdtls /usr/local/bin/jdtls; do [ -x "$c" ] && BREW_JDTLS="$c" && break; done
-if [ -n "$BREW_JDTLS" ]; then
-  ok "jdtls 바이너리($BREW_JDTLS)"
-  [ -x "$SHIM" ] && ok "jdtls 심 설치됨(~/.local/bin/jdtls)" || warn "jdtls 심 없음 — bootstrap-machine.sh 재실행(JAVA_HOME21+Lombok 주입 심)"
-  res="$(command -v jdtls 2>/dev/null || true)"
-  [ "$res" = "$SHIM" ] && ok "PATH 선순위 정상(심이 brew보다 앞)" || warn "PATH에서 심이 아닌 jdtls가 잡힘(${res:-없음}) — ~/.local/bin 을 PATH 앞에 두기(구버전 JAVA_HOME이면 기동 실패·Lombok 미주입)"
-  if [ -x /usr/libexec/java_home ]; then
-    /usr/libexec/java_home -v 21 >/dev/null 2>&1 && ok "Java 21+ 존재(jdtls 런타임)" || warn "Java 21+ 없음 — jdtls 기동 불가(예: brew install --cask zulu@21)"
-  fi
-else warn "jdtls 없음 — Java LSP 쓰려면 SETUP.md 11절(brew install jdtls + jdtls-lsp 플러그인)"; fi
-
 echo "=== [9] 상시 로드 규약 크기 · 백업(.bak) 잔존 (비차단 경고) ==="
 # 전역 CLAUDE.md 는 매 세션 무조건 로드되는 고정비 — 상한(기본 20KB)을 넘으면 경고만 한다(축소는 사용자 승인 후·유실 대조표 필수).
 RULES_MAX_KB="${RULES_MAX_KB:-20}"
@@ -463,7 +477,7 @@ if [ -f "$DEST/CLAUDE.md" ]; then
 fi
 # .bak 은 편집 직후의 안전망일 뿐 — 원본은 킷 git 이 보존한다. 오래 남으면 드리프트 대조(위 [5])의 잡음이 된다.
 bak_n=$(find "$DEST/hooks" "$DEST/agents" "$DEST/rules-rationale" "$DEST/skills" -maxdepth 2 -name '*.bak*' 2>/dev/null | wc -l | tr -d ' ')
-if [ "$bak_n" -gt 0 ]; then warn "라이브 .bak 잔존 ${bak_n}개 — 원본이 킷 git 에 있으면 정리(사용자 확인 후): find ~/.claude/{hooks,agents,rules-rationale,skills} -maxdepth 2 -name '*.bak*'"
+if [ "$bak_n" -gt 0 ]; then warn "라이브 .bak 잔존 ${bak_n}개 — 원본이 킷 git 에 있으면 보관 폴더로 옮겨 정리(영구 삭제는 사용자가 정한 보존 기간 뒤 — 전역 규약 「편집 안전」): find ~/.claude/{hooks,agents,rules-rationale,skills} -maxdepth 2 -name '*.bak*'"
 else ok ".bak 잔존 없음"; fi
 
 echo

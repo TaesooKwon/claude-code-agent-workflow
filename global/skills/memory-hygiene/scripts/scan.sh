@@ -78,4 +78,49 @@ echo
 echo "--- [5] 인덱스 비대 라인(>200자 — 훅 초과 여부 판단 대상) ---"
 awk 'length > 200 && /^- \[/ {printf "  %d자: %.80s...\n", length, $0}' "$IDX"
 echo
+echo "--- [6] memory 에만 사는 강제 규칙(승격 후보 — feedback 유형 · 파일명만) ---"
+# 유형 = frontmatter 의 metadata: 아래 들여쓴 type:(최상위 type: 가 아니다). 본문 = frontmatter 닫는 --- 뒤.
+#   A = 본문에 절대 표지 · B = 슬러그(파일명 - .md)가 아래 규약 파일 어디에도 없음 · C = 본문에 집행 장치 언급 없음.
+ABS='항상|반드시|절대|금지|하지 않는다|하지 마|말 것|필수'
+ENF='\.sh|pre-push|pre-commit|훅|가드|게이트'
+mem_type() { awk 'NR==1 { if ($0 != "---") exit; next }
+  $0 == "---" { exit }
+  /^metadata:[[:space:]]*$/ { m = 1; next }
+  m && /^[^[:space:]]/ { m = 0 }
+  m && /^[[:space:]]+type:/ { sub(/^[[:space:]]+type:[[:space:]]*/, ""); gsub(/["'"'"'[:space:]]/, ""); print; exit }' "$1"; }
+mem_body() { awk 'NR==1 { if ($0 != "---") { b = 1; print; next } fm = 1; next }
+  fm && $0 == "---" { fm = 0; b = 1; next }
+  b { print }' "$1"; }
+rule_files=""
+for rf in "$HOME/.claude/CLAUDE.md" "$proj/CLAUDE.md" "$HOME/.claude-team/rules-lite.md"; do
+  if [ -f "$rf" ]; then rule_files="$rule_files
+$rf"; else echo "  (조건 B 대조에서 건너뜀 — 읽을 수 없음: $rf)"; fi
+done
+p1=""; p2=""; noidx=""
+for f in "$MEM"/*.md; do
+  bn=$(basename "$f"); [ "$bn" = "MEMORY.md" ] && continue
+  [ "$(mem_type "$f")" = feedback ] || continue
+  grep -qF -- "]($bn)" "$IDX" 2>/dev/null || noidx="$noidx
+    $bn"
+  body=$(mem_body "$f")
+  printf '%s' "$body" | grep -qE -- "$ABS" || continue                     # A
+  slug=${bn%.md}; inrules=0
+  while IFS= read -r rf; do
+    [ -n "$rf" ] || continue
+    grep -qE -- "(^|[^A-Za-z0-9_-])${slug}([^A-Za-z0-9_-]|\$)" "$rf" 2>/dev/null && { inrules=1; break; }   # 이름 전체가 맞을 때만(다른 이름의 일부는 제외)
+  done <<EOF_RULES
+$rule_files
+EOF_RULES
+  [ "$inrules" = 0 ] || continue                                             # B
+  if printf '%s' "$body" | grep -qE -- "$ENF"; then p2="$p2
+    $bn"; else p1="$p1
+    $bn"; fi                                                                 # C
+done
+echo "  [1순위 — 절대 표지 · 규약에 없음 · 집행 장치 언급 없음]"
+if [ -n "$p1" ]; then printf '%s\n' "${p1#?}"; else echo "    (없음)"; fi
+echo "  [2순위 — 절대 표지 · 규약에 없음 · 집행 장치 언급 있음(훅이 받치는지 확인만)]"
+if [ -n "$p2" ]; then printf '%s\n' "${p2#?}"; else echo "    (없음)"; fi
+echo "  [MEMORY.md 색인에 없는 feedback 파일]"
+if [ -n "$noidx" ]; then printf '%s\n' "${noidx#?}"; else echo "    (없음)"; fi
+echo
 echo "=== 스캔 끝 — 처분은 SKILL.md §2 판단 기준으로 ==="

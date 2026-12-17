@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # PreToolUse(Bash) 소프트 경고 — 인용 안 한 글롭 옵션값 감지(전역 규약 "grep 6판정 ⑤ 명령 실패와 결과 0 을 구분").
-#   zsh 는 `--include=*.java` 처럼 인용 안 한 글롭이 현재 디렉터리에서 매칭되지 않으면 `no matches found` 로
-#   **명령 전체를 실행하지 않는다** — 출력이 "0건"처럼 보여 부재 증명으로 오독된다(승격 대기열 3회째, 2026-09-03).
+#   zsh 는 맞는 파일이 없는 글롭을 `no matches found` 로 실패시켜 그 명령을 실행하지 않는다 — 출력이 "0건"처럼 보여
+#   부재 증명으로 오독된다(승격 대기열 3회째, 2026-09-03). `--include=*.java` 꼴은 낱말 전체가 글롭이고,
+#   공백으로 뗀 꼴(`-name *.sql`)은 현재 디렉터리에 맞는 파일이 있으면 그 이름들로 전개된다.
 #   대상 옵션 = grep --include/--exclude/--exclude-dir · rg -g/--glob · find -name/-iname/-path.
 #   값이 따옴표로 시작하지 않고(백슬래시 이스케이프도 인용으로 본다) 공백 전에 * ? [ 가 있으면 경고.
-#   차단하지 않는다(additionalContext) — 오탐률을 관측한 뒤 deny 승격 여부를 정한다.
+#   차단하지 않는다(additionalContext) — 이 훅이 판정하는 값은 .tool_input.command 이고, 셸이 실제로 받는 문자열은 그와 다를 수 있다
+#   (도구가 글롭을 이스케이프해 넘기면 같은 명령이 `no matches found` 로 실패하지 않는다). 그래서 이 값으로 실행 결과를 단정해 차단하지 않는다.
+#   확인 = Bash 도구로 `grep -rl x --include=*.zz /tmp | head -1` 를 돌려 `no matches found` 가 나는지 본다(명령 꼴마다 결과가 다를 수 있다).
 #   + 목록 변수 미분할(같은 명령에서 공백 든 값을 대입한 변수를 인용 없이 씀)도 같은 방식으로 경고한다.
 # 안전: jq 부재·비대상 명령 → 조용히 exit 0(fail-open).
 set -u
@@ -15,11 +18,15 @@ cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
 [ -n "$cmd" ] || exit 0
 
 # heredoc 본문·주석은 셸이 글롭 확장하지 않으므로 검사에서 뺀다.
+#   here-string(<<<word)은 히어독이 아니다 — 가린 사본으로 찾는다.
+#   한계(경고형이라 미탐 = 경고 누락뿐): 인용 안의 `<<X`(echo "a <<X")도 히어독으로 읽어 뒤 줄 검사를 건너뛴다 ·
+#   한 줄의 두 번째 히어독은 안 본다. (2026-09-18 S4)
 body=$(printf '%s\n' "$cmd" | awk '
   BEGIN { skip = "" }
   skip != "" { line = $0; sub(/^[ \t]+/, "", line); if (line == skip) skip = ""; next }
-  { if (match($0, /<<-?[ \t]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
-      d = substr($0, RSTART, RLENGTH); sub(/^<<-?[ \t]*/, "", d); gsub(/["'"'"']/, "", d); skip = d }
+  { l = $0; gsub(/<<</, "   ", l)
+    if (match(l, /<<-?[ \t]*["'"'"']?[A-Za-z_][A-Za-z0-9_]*["'"'"']?/)) {
+      d = substr(l, RSTART, RLENGTH); sub(/^<<-?[ \t]*/, "", d); gsub(/["'"'"']/, "", d); skip = d }
     sub(/[ \t]#.*$/, ""); print }')
 
 hits=$(printf '%s' "$body" \
@@ -46,7 +53,7 @@ reason=""
 if [ -n "$hits" ]; then
 reason="[zsh 글롭 인용 경고] 인용 안 한 글롭 옵션값이 있습니다:
 $(printf '%s\n' "$hits" | sed 's/^/  /')
-zsh 는 이 글롭이 현재 디렉터리에서 매칭되지 않으면 'no matches found' 로 **명령 전체를 실행하지 않습니다** — 출력이 0건처럼 보여 부재 증명으로 오독됩니다.
+zsh 는 맞는 파일이 없는 글롭을 'no matches found' 로 실패시켜 **그 명령을 실행하지 않습니다** — 출력이 0건처럼 보여 부재 증명으로 오독됩니다. \`--옵션=글롭\` 꼴은 낱말 전체가 글롭이라 도구가 이스케이프해 넘기는 경우가 아니면 실패하고, 공백으로 뗀 꼴은 실패하거나 현재 디렉터리의 파일 이름으로 전개됩니다.
 ⇒ 값을 인용하세요: --include='*.java' · -g '*.xml' · -name '*.sql'. (이 경고는 차단이 아닙니다.)"
 fi
 if [ -n "$splits" ]; then

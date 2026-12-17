@@ -78,7 +78,7 @@
           {
             "type": "command",
             "command": "__HOME__/.claude/hooks/closed-loop-history.sh",
-            "timeout": 15,
+            "timeout": 30,
             "statusMessage": "폐쇄형 루프: history/memory 기록 확인 중"
           }
         ]
@@ -132,6 +132,7 @@
             "type": "command",
             "command": "bash __HOME__/.claude/hooks/destructive-cmd-ask.sh",
             "timeout": 10,
+            "onFailure": "block",
             "statusMessage": "파괴 명령 확인: 워킹트리·운영 DB 호출 ask 검사..."
           }
         ]
@@ -139,12 +140,6 @@
       {
         "matcher": "Bash",
         "hooks": [
-          {
-            "type": "command",
-            "command": "__HOME__/.claude/hooks/lsp-first-reminder.sh",
-            "timeout": 10,
-            "statusMessage": "LSP 우선 리마인더: Java 심볼 grep 검사..."
-          },
           {
             "type": "command",
             "command": "__HOME__/.claude/hooks/mvn-clean-on-delete-reminder.sh",
@@ -263,15 +258,6 @@
   "cleanupPeriodDays": 45,
   "language": "korean",
   "modelSettings": {
-    "claude-fable-5-1": {
-      "effortLevel": "high"
-    },
-    "claude-sonnet-5": {
-      "effortLevel": "xhigh"
-    },
-    "claude-opus-5": {
-      "effortLevel": "xhigh"
-    },
     "claude-opus-5-5": {
       "effortLevel": "medium"
     },

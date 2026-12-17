@@ -30,7 +30,6 @@ map_dst() {  # $1 = global/ 아래 상대경로 → 설치 경로
   case "$1" in
     hooks/*.sh) printf '%s' "$H/.claude/hooks/${1#hooks/}" ;;
     skills/*|agent-scaffold/*|agents/*) printf '%s' "$H/.claude/$1" ;;
-    bin/jdtls) printf '%s' "$H/.local/bin/jdtls" ;;
   esac
 }
 n=0; miss=0
@@ -38,7 +37,7 @@ while IFS= read -r rel; do
   dst=$(map_dst "$rel"); [ -n "$dst" ] || continue
   n=$((n + 1))
   [ -x "$dst" ] || { miss=$((miss + 1)); echo "    -x 없음: ${dst#"$H"/}"; }
-done < <(cd "$K/global" && find hooks skills agent-scaffold agents bin -type f -perm -u+x 2>/dev/null | grep -v '^hooks/.*/' )
+done < <(cd "$K/global" && find hooks skills agent-scaffold agents -type f -perm -u+x 2>/dev/null | grep -v '^hooks/.*/' )
 [ "$n" -gt 0 ] || ng "대상 0건 — 판정 불가"
 [ "$miss" -eq 0 ] && ok "원본 -x ${n}건 전부 설치본 -x" || ng "원본 -x ${n}건 중 ${miss}건 설치본 -x 없음"
 

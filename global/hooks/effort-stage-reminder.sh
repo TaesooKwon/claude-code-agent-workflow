@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hook-policy: 강제=안내 · 도구부재=통과
 # PreToolUse(Skill|Workflow) 전역 훅 — 검증·리뷰 단계에 들어서면 effort 사다리를 세션당 1회 상기한다(경고형, 차단 없음).
-#   진입 신호: 스킬 harness · regress-* · playwright-verify · commit-review / 워크플로 commit-review·delta-review(scriptPath·name·script 본문).
+#   진입 신호: 스킬 harness · regress-* · playwright-verify · code-review(빌트인 A티어 리뷰) · commit-review / 워크플로 commit-review·delta-review(scriptPath·name·script 본문).
 #   effort 전환은 사용자 명령(/effort)이라 에이전트는 권고만 한다. 근거 = ~/.claude/rules-rationale/effort-model-operation.md
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)
@@ -11,7 +11,7 @@ hit=""
 case "$tool" in
   Skill)
     sk=$(printf '%s' "$input" | jq -r '.tool_input.skill // empty' 2>/dev/null)
-    case "$sk" in harness|regress-*|playwright-verify|commit-review) hit="$sk" ;; esac ;;
+    case "$sk" in harness|regress-*|playwright-verify|code-review|commit-review) hit="$sk" ;; esac ;;
   Workflow)
     wf=$(printf '%s' "$input" | jq -r '[.tool_input.scriptPath, .tool_input.name, .tool_input.script] | map(. // "") | join(" ")' 2>/dev/null)
     case "$wf" in *commit-review*|*delta-review*) hit="리뷰 워크플로" ;; esac ;;

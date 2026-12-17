@@ -29,7 +29,7 @@ description: >-
 
 ## 실행 절차
 1. **프로젝트 루트 결정**: 호출 인자로 경로가 오면(`harness --repo <경로>` — 리뷰용 worktree 처럼
-   프로젝트 디렉터리 **밖**이어도 된다) **그 경로가 루트**다(2026-09-03). 인자가 없으면 현재 위치에서
+   프로젝트 디렉터리 **밖**이어도 된다) **그 경로가 루트**다. 인자가 없으면 현재 위치에서
    `pom.xml` 이 있는 디렉터리를 찾는다. 레포가 한 단계 중첩일 수 있다(예: `(예시레포C)/(예시레포C)/pom.xml`).
    중첩이면 그 내부가 루트. 멀티모듈(예: EXAMPLE_REPO)이면 **parent `pom.xml` 디렉터리**가 루트(거기서 전체
    모듈이 빌드된다). ⚠️worktree 는 git 격리분(`.claude/conventions.enabled`·`schema-snapshot.json`)이 없으면
@@ -45,7 +45,7 @@ description: >-
      하드코딩돼 **오설정 시 0개 검사(거짓 통과)** 위험이 있다(예: (예시레포B)). **번들 체커만 신뢰**하고 복사본은 무시.
    - 변경 매퍼/XML이 없으면 "0 contracts" 로 즉시 통과. 전수검사는 `--changed-only` 생략.
    - **오탐 억제 2종(스코프 인식)** — 없으면 정상 매퍼가 대량 오탐으로 잡힌다(실측 경고: EXAMPLE_REPO 50→3,
-     (예시레포D) 147→61, (예시레포E) 17→0. **Errors 는 전부 불변** = 탐지력 손실 없음). 〔2026-08-05〕
+     (예시레포D) 147→61, (예시레포E) 17→0. **Errors 는 전부 불변** = 탐지력 손실 없음).
      ① **XML 지역변수 제외**: `<bind name="x">`·`<foreach item="x" index="i">`로 XML 안에서 생성되는 이름은
      DTO 필드/메서드 파라미터가 아니므로 `#{x}` 대조에서 뺀다(include된 `<sql>` 프래그먼트의 bind 포함).
      ② **resultMap 중첩 타입 분리**: `<collection ofType="X">`·`<association javaType="X">` 하위 property 는

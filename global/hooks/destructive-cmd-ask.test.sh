@@ -17,7 +17,10 @@ ok 'git status'; ok 'git checkout main'; ok 'git checkout -b feat'; ok 'git rest
 ok 'git stash list'; ok 'git stash show'; ok 'git switch dev'; ok 'git log --oneline'
 ok 'rm a.txt'; ok 'rm -r /tmp/x'; ok 'rm -r /private/tmp/claude-501/s/x'; ok 'echo "git checkout -- ."'
 ok 'grep -n rm file'; ok 'ls'
-okw 'rm -r x' /tmp; okw 'rm -r ../s/x' /private/tmp/claude-501/a
+# 임시 예외는 절대 경로 대상에만 — 세션 폴더가 임시여도 상대 경로 대상은 묻는다(앞 세그먼트의 cd 가 기준을 바꿨을 수 있다).
+askw(){ o=$(run Bash "$1" "$2"); if printf '%s' "$o" | grep -q '"permissionDecision": *"ask"' && one "$o"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(ask 기대, cwd=$2): $1"; fi; }
+askw 'rm -r x' /tmp; askw 'rm -r ../s/x' /private/tmp/claude-501/a; askw 'cd /repo && rm -rf build' /tmp/w; askw 'find sub -delete' /tmp/w
+okw 'rm -r /tmp/x' /tmp; okw 'cd /repo && rm -rf /tmp/w/build' /tmp/w
 # 2026-11-05 사냥 probe 회귀 + 수리 범위(줄바꿈 분할·ValueError ask·rm basename·글롭 대상·restore·reset·전역옵션·래퍼)
 ask $'echo "don\'t"\nrm -r app-core'; ask $'cd /tmp\ngit checkout -- .'; ask '/bin/rm -r app-core'; ask '\rm -r app-core'
 ask 'git restore app-core/src/'; ask 'git restore -W a'; ask 'git restore --staged --worktree a'
@@ -99,6 +102,12 @@ TH="$TD/home"
 askh(){ o=$(run Bash "$1" "" "$TH"); if printf '%s' "$o" | grep -q '"permissionDecision": *"ask"' && one "$o"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(ask 기대, HOME=임시): $1"; fi; }
 okh(){ o=$(run Bash "$1" "" "$TH"); if [ -z "$o" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(통과 기대, HOME=임시): $1"; fi; }
 askh 'rm -rf ~'; askh 'rm -rf ~/proj'; askh 'find ~/proj -delete'; okh 'rm -rf /tmp/w/x'
+# 임시 디렉터리 예외와 심링크 — 임시 디렉터리 안의 링크가 밖을 가리키면 낱말은 임시 경로여도 지워지는 것은 밖이다 → ask.
+#   실경로까지 임시 아래인 대상(진짜 폴더 · 임시 안을 가리키는 링크)은 그대로 통과. 링크 자체를 지우는 형태도 실경로 기준이라 묻는다.
+SL="$TD/sl"; mkdir -p "$SL/real" && ln -s /usr "$SL/out" && ln -s "$SL/real" "$SL/in"
+ask "rm -rf $SL/out/"; ask "rm -rf $SL/out/share"; ask "rm -r $SL/real $SL/out/share"; ask "find $SL/out/ -delete"; ask "find $SL/out/share -name x -exec rm {} +"
+ask "rm -rf $SL/out"
+ok "rm -rf $SL/real/sub"; ok "rm -rf $SL/in/sub"; ok "find $SL/real -delete"; ok "find $SL/in/ -name x -delete"
 # 관문 실패 주입 — 관문 예외 = 판정 불가 ask, 판정기 비정상 종료 = ask, HEAD 판정의 hit 는 관문 예외로 지워지지 않는다
 sed 's/^def gate_seg(a, depth):$/&\n    raise RuntimeError("inj")/' "$H" > "$TD/g.sh"
 sed 's/^import os, re, shlex$/&\nraise SystemExit(3)/' "$H" > "$TD/x.sh"
@@ -130,12 +139,39 @@ mask 'mcp__example-prod-db__x-dev-db__y' db-devtail-ask; mask 'MCP__example-real
 mok 'mcp__example-dev-db__mysql_query' dev-db-pass; mok 'mcp__Example-DEV-DB__q' dev-upper-pass; mok 'mcp__paseo__list_agents' non-db-mcp-pass
 mok 'mcp__example-devserver-db__q' devserver-pass; mok 'mcp__Example-DevServer-DB__q' devserver-upper-pass
 mok 'mcp__mydb__q' db-nohyphen-pass; mok 'Read' read-pass
-# jq 부재 — MCP 운영 DB 는 여전히 ask(고정 JSON), Bash 는 기존대로 통과.
+# 도구 부재 — 입력은 실제 하네스 꼴(session_id·transcript_path·cwd·permission_mode·hook_event_name 봉투 포함).
+#   jq 없음(이 PATH 엔 python3 도 없다 = 둘 다 없음): 운영 DB MCP = ask · Bash 는 tool_input 뒤쪽이 선필터(git·rm·find)에 걸리거나 \u 이스케이프면 ask, 아니면 통과
+#   · tool_name 후보가 읽혔는데 Bash 가 없으면 통과(개발 DB MCP) · tool_name 을 못 읽으면 Bash 로 보고 판정.
+env_in(){ printf '{"session_id":"s1","transcript_path":"/tmp/t.jsonl","cwd":"/repo","permission_mode":"auto","hook_event_name":"PreToolUse","tool_name":"%s","tool_input":%s}' "$1" "$2"; }
+isask(){ printf '%s' "$1" | jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null 2>&1; }
+# chk <이름> <ask|pass> <출력>
+chk(){ if { [ "$2" = ask ] && isask "$3"; } || { [ "$2" = pass ] && [ -z "$3" ]; }; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1"; fi; }
 NB=$(mktemp -d); for b in bash cat grep sed tr; do ln -s "$(command -v $b)" "$NB/$b"; done
 nj(){ printf '%s' "$1" | /usr/bin/env PATH="$NB" "$NB/bash" "$H"; }
-o=$(nj '{"tool_name":"mcp__example-real-db__q","tool_input":{}}'); printf '%s' "$o" | jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL nojq-db-ask"; }
-o=$(nj '{"tool_input":{"sql":"x"}, "tool_name" : "MCP__Example-Prod-DB__q"}'); printf '%s' "$o" | jq -e '.hookSpecificOutput.permissionDecision == "ask"' >/dev/null 2>&1 && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL nojq-db-order-ask"; }
-o=$(nj '{"tool_name":"mcp__example-dev-db__q","tool_input":{}}'); [ -z "$o" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL nojq-dev-pass"; }
-o=$(nj '{"tool_name":"Bash","tool_input":{"command":"rm -r app-core"}}'); [ -z "$o" ] && pass=$((pass+1)) || { fail=$((fail+1)); echo "FAIL nojq-bash-pass"; }
+chk nojq-db-ask        ask  "$(nj "$(env_in mcp__example-real-db__q '{}')")"
+chk nojq-db-order-ask  ask  "$(nj '{"tool_input":{"sql":"x"}, "tool_name" : "MCP__Example-Prod-DB__q", "permission_mode":"auto"}')"
+chk nojq-dev-pass      pass "$(nj "$(env_in mcp__x-dev-db__query '{"sql":"select 1"}')")"
+chk nojq-ls-pass       pass "$(nj "$(env_in Bash '{"command":"ls -la"}')")"
+chk nojq-echo-pass     pass "$(nj "$(env_in Bash '{"command":"echo hi"}')")"
+chk nojq-rm-ask        ask  "$(nj "$(env_in Bash '{"command":"rm -r app-core"}')")"
+chk nojq-escape-ask    ask  "$(nj "$(env_in Bash '{"command":"r\u006d -rf src"}')")"
+chk nojq-noname-ask    ask  "$(nj '{"session_id":"s1","cwd":"/repo","permission_mode":"auto","tool_input":{"command":"rm -r x"}}')"
+chk nojq-nopy-rm-ask   ask  "$(nj "$(env_in Bash '{"command":"rm -r x"}')")"
+# tool_name 후보가 평범한 식별자가 아니면(JSON 이스케이프·공백) 'Bash 아님'으로 확정하지 않는다 — 선필터로 넘어가 판정한다.
+chk nojq-escname-ask     ask  "$(nj "$(env_in 'Ba\u0073h' '{"command":"rm -rf src"}')")"
+chk nojq-spacename-ask   ask  "$(nj '{"session_id":"s1","permission_mode":"auto","tool_name":" Bash","tool_input":{"command":"rm -r x"}}')"
+chk nojq-escname-ls-pass pass "$(nj "$(env_in 'Ba\u0073h' '{"command":"ls -la"}')")"
 rm -rf "$NB"
+# grep 도 없는 PATH(jq·python3 없음) — 판정 명령 실패가 통과로 떨어지지 않는다.
+NG=$(mktemp -d); for b in bash cat sed tr; do ln -s "$(command -v $b)" "$NG/$b"; done
+ng(){ printf '%s' "$1" | /usr/bin/env PATH="$NG" "$NG/bash" "$H" 2>/dev/null; }   # grep 부재 메시지(stderr)는 판정과 무관
+chk nogrep-rm-ask      ask  "$(ng "$(env_in Bash '{"command":"rm -rf src"}')")"
+rm -rf "$NG"
+# python3 부재(jq 는 있음) — Bash 선필터에 걸리면 판정 불가 = ask, 걸리지 않거나 Bash 가 아니면 통과.
+NP=$(mktemp -d); for b in bash cat grep sed tr jq; do ln -s "$(command -v $b)" "$NP/$b"; done
+np(){ printf '%s' "$1" | /usr/bin/env PATH="$NP" "$NP/bash" "$H"; }
+chk nopy-bash-ask      ask  "$(np "$(env_in Bash '{"command":"rm -r app-core"}')")"
+chk nopy-ls-pass       pass "$(np "$(env_in Bash '{"command":"ls -la"}')")"
+chk nopy-devdb-pass    pass "$(np "$(env_in mcp__example-dev-db__q '{"sql":"select rm"}')")"
+rm -rf "$NP"
 echo "Tests run: $((pass+fail)), pass=$pass fail=$fail"; [ $fail -eq 0 ]

@@ -10,7 +10,6 @@
 #   [17] rules-size-check: 상한 초과 block · 당일 1회 · 오탐 금지 · 비프로젝트/홈 제외(스코프 무관 확인)
 #   [19] git-add-all-guard: 일괄 스테이징 deny · 명시 경로 allow · 래핑/전역옵션 · 예외 접두
 #   [18] history-rotate-check: 백업 상태 보고의 진위(fresh/stale) — 문구의 참·거짓까지 판정
-#   [20] lsp-first-reminder: Java 전용 스코프 + 심볼 모양 패턴일 때만 발화(혼합 스코프·텍스트 검색은 침묵) — 2026-09-03 축소
 #   [21] prod-db-guard heredoc: 문서 append 본문의 DB 문구는 통과, 인터프리터가 받는 heredoc 은 여전히 차단
 #   [22] zsh-glob-quote-guard: 미인용 글롭 옵션값 경고 · 인용/이스케이프/heredoc/주석은 침묵
 #        + 같은 명령에서 공백 값을 대입한 변수의 미인용 사용 경고 · 인용·${=V}·배열·대입 없음은 침묵
@@ -103,16 +102,6 @@ t "mycli URI 미확인 호스트 → 차단" deny prod-db-guard.sh "$(json_cmd '
 t "echo 라벨 속 CLI 이름 → 통과(오탐 회귀)" allow prod-db-guard.sh "$(json_cmd 'echo "=== mariadb 키 확인 ==="; python3 .claude/skills/db/scripts/apply_ddl.py --check' "$TMP")"
 t "따옴표 밖 실제 CLI 호출은 여전히 차단" deny prod-db-guard.sh "$(json_cmd 'mariadb -h db.prod.internal -e "select 1"' "$TMP")"
 t "sudo 경유 CLI 호출도 차단" deny prod-db-guard.sh "$(json_cmd 'sudo mariadb -h db.prod.internal' "$TMP")"
-
-echo "=== [3b] lsp-first-reminder (Java 심볼 grep → LSP 리마인더) ==="
-out=$(json_cmd 'grep -rE "MbrInfo|mbrInfo" --include="*.java" .' "$TMP" | bash "$KIT/global/hooks/lsp-first-reminder.sh" 2>/dev/null)
-printf '%s' "$out" | grep -q additionalContext && ok "lsp: Java 심볼 grep(--include=*.java) → 리마인더 주입" || ng "lsp: Java 심볼 grep 주입 실패"
-out=$(json_cmd 'grep -rn insertMbr CMS-Core/src/main/java/' "$TMP" | bash "$KIT/global/hooks/lsp-first-reminder.sh" 2>/dev/null)
-printf '%s' "$out" | grep -q additionalContext && ok "lsp: 경로형(src/main/java) 심볼 grep → 리마인더 주입" || ng "lsp: 경로형 심볼 grep 주입 실패"
-out=$(json_cmd 'grep -n tn_mbr_info LoginMapper_sql.xml' "$TMP" | bash "$KIT/global/hooks/lsp-first-reminder.sh" 2>/dev/null)
-[ -z "$out" ] && ok "lsp: DB식별자(밑줄) XML grep → 침묵" || ng "lsp: DB식별자 grep 침묵 실패"
-out=$(json_cmd 'grep -rn 회원정보 --include=*.java .' "$TMP" | bash "$KIT/global/hooks/lsp-first-reminder.sh" 2>/dev/null)
-[ -z "$out" ] && ok "lsp: 한글주석 grep(.java, 험프없음) → 침묵" || ng "lsp: 한글주석 침묵 실패"
 
 echo "=== [4] SessionStart 2종 (주입/침묵) ==="
 FP="$TMP/proj"; mkdir -p "$FP/.claude"
@@ -413,6 +402,77 @@ printf '%s' "$out" | grep -q '재생성하지 않았습니다' \
 printf '%s' "$out" | grep -q 'append' \
   && ok "rotate: stale 시 append 후 트림 지시 포함" || ng "rotate: stale 대처 지시 누락"
 
+# 이력 파일이 여럿이면 전부 검사한다 — 정렬 순서상 뒤쪽(sub/docs)만 임계 초과여도 그 경로로 block.
+#   수정 전 판(find | head -1)은 한 파일만 봐 침묵하거나, 사유에 그 경로를 싣지 못했다.
+HR2="$TMP/hr2proj"; mkdir -p "$HR2/docs" "$HR2/sub/docs"
+: > "$HR2/docs/agent_history.md"
+head -c 45000 /dev/zero | tr '\0' 'a' > "$HR2/sub/docs/agent_history.md"
+out=$(jq -n --arg c "$HR2" '{cwd:$c,stop_hook_active:false}' \
+      | HOME="$FH" CLAUDE_PROJECT_DIR="$TMP/x" bash "$H/history-rotate-check.sh" 2>/dev/null | jq -r '.reason // ""')
+printf '%s' "$out" | grep -qF -- '- sub/docs/agent_history.md:' \
+  && ok "rotate: 두 파일 중 뒤쪽만 초과 → 그 경로로 block" || ng "rotate: 뒤쪽 이력 파일 초과를 놓침"
+printf '%s' "$out" | grep -qF -- '- docs/agent_history.md:' \
+  && ng "rotate: 임계 이하 파일까지 사유에 실음" || ok "rotate: 임계 이하 파일은 사유에서 제외"
+[ -f "$HR2/sub/docs/agent_history.backup-$(date '+%F').md" ] && [ ! -e "$HR2/docs/agent_history.backup-$(date '+%F').md" ] \
+  && ok "rotate: 백업은 초과한 파일 옆에만 생성" || ng "rotate: 백업 위치·대상 오류"
+
+# 다른 세션의 worktree 사본(.claude/worktrees/ 아래)은 그 세션 몫 — 검사하지 않는다.
+HR3="$TMP/hr3proj"; mkdir -p "$HR3/docs" "$HR3/.claude/worktrees/b/docs"
+: > "$HR3/docs/agent_history.md"
+head -c 45000 /dev/zero | tr '\0' 'a' > "$HR3/.claude/worktrees/b/docs/agent_history.md"
+out=$(jq -n --arg c "$HR3" '{cwd:$c,stop_hook_active:false}' \
+      | HOME="$FH" CLAUDE_PROJECT_DIR="$TMP/x" bash "$H/history-rotate-check.sh" 2>/dev/null)
+[ -z "$out" ] && [ ! -e "$HR3/.claude/worktrees/b/docs/agent_history.backup-$(date '+%F').md" ] \
+  && ok "rotate: worktree 사본은 검사 밖(무출력·백업 없음)" || ng "rotate: 다른 worktree 이력 파일로 block·백업"
+
+# worktree 안에서 연 세션은 자기 worktree 의 이력 파일을 검사한다(루트 = 그 worktree).
+out=$(jq -n --arg c "$HR3/.claude/worktrees/b" '{cwd:$c,stop_hook_active:false}' \
+      | HOME="$FH" CLAUDE_PROJECT_DIR="$TMP/x" bash "$H/history-rotate-check.sh" 2>/dev/null | jq -r '.reason // ""')
+printf '%s' "$out" | grep -qF -- 'docs/agent_history.md:' && [ -f "$HR3/.claude/worktrees/b/docs/agent_history.backup-$(date '+%F').md" ] \
+  && ok "rotate: worktree 세션은 자기 이력 파일로 block·백업" || ng "rotate: worktree 세션의 자기 이력 파일을 놓침"
+
+# 프로젝트(또는 worktree) 폴더 이름이 제외 이름과 같아도 그 프로젝트의 이력 파일은 검사한다.
+#   수정 전 판은 제외 이름 판정이 탐색 시작점에도 걸려 시작점에서 잘렸다(SKIP no-history-file 로 조용히 통과).
+#   base 를 따로 둔다($TMP/hrbase) — 제외 이름과 같은 폴더를 $TMP 바로 아래에 만들지 않게.
+HRB="$TMP/hrbase"
+hrbrun() { jq -n --arg c "$1" '{cwd:$c,stop_hook_active:false}' \
+           | HOME="$FH" CLAUDE_PROJECT_DIR="$HRB/x" bash "$H/history-rotate-check.sh" 2>/dev/null; }
+for hrn in build target node_modules; do
+  mkdir -p "$HRB/$hrn/docs"
+  head -c 45000 /dev/zero | tr '\0' 'a' > "$HRB/$hrn/docs/agent_history.md"
+  hrbrun "$HRB/$hrn" | jq -r '.reason // ""' | grep -qF -- '- docs/agent_history.md:' \
+    && ok "rotate: 프로젝트 폴더 이름이 $hrn 이어도 이력 파일을 검사(block)" || ng "rotate: 프로젝트 폴더 이름 $hrn 에서 탐색이 잘림"
+done
+mkdir -p "$HRB/wtproj/docs" "$HRB/wtproj/.claude/worktrees/build/docs" "$HRB/wtproj/.claude/worktrees/feat/docs"
+: > "$HRB/wtproj/docs/agent_history.md"
+head -c 45000 /dev/zero | tr '\0' 'a' > "$HRB/wtproj/.claude/worktrees/build/docs/agent_history.md"
+hrbrun "$HRB/wtproj/.claude/worktrees/build" | jq -r '.reason // ""' | grep -qF -- '- docs/agent_history.md:' \
+  && ok "rotate: worktree 이름이 build 여도 자기 이력 파일을 검사(block)" || ng "rotate: worktree 이름 build 에서 탐색이 잘림"
+# 회귀: 시작점 아래의 제외 폴더(build/) 안 이력 파일은 여전히 검사 밖.
+mkdir -p "$HRB/okproj/docs" "$HRB/okproj/build/docs"
+: > "$HRB/okproj/docs/agent_history.md"
+head -c 45000 /dev/zero | tr '\0' 'a' > "$HRB/okproj/build/docs/agent_history.md"
+out=$(hrbrun "$HRB/okproj")
+[ -z "$out" ] && [ ! -e "$HRB/okproj/build/docs/agent_history.backup-$(date '+%F').md" ] \
+  && ok "rotate: 시작점 아래 build/ 안의 이력 파일은 검사 밖(무출력·백업 없음)" || ng "rotate: 시작점 아래 제외 폴더까지 검사"
+
+# 로그 줄·사유의 라벨: worktree 세션은 <프로젝트>@<worktree>, 메인 체크아웃 세션은 <프로젝트> 그대로.
+#   수정 전 판은 worktree 세션도 <프로젝트> 로만 찍어 두 세션의 줄을 구분할 수 없었다.
+head -c 45000 /dev/zero | tr '\0' 'a' > "$HRB/wtproj/.claude/worktrees/feat/docs/agent_history.md"
+out=$(hrbrun "$HRB/wtproj/.claude/worktrees/feat" | jq -r '.reason // ""')
+HRLOG="$FH/.claude/hooks/history-rotate.log"
+grep -qF -- '[rotate] wtproj@feat docs/agent_history.md BACKUP ' "$HRLOG" 2>/dev/null \
+  && ok "rotate: worktree 세션 로그 줄에 worktree 이름" || ng "rotate: worktree 세션 로그 줄이 메인 체크아웃과 같은 라벨"
+printf '%s' "$out" | grep -qF -- '[history 로테이션] wtproj@feat 의 이력 파일' \
+  && ok "rotate: worktree 세션 사유에 worktree 이름" || ng "rotate: worktree 세션 사유가 프로젝트 이름뿐"
+hrbrun "$HRB/wtproj" >/dev/null
+grep -qF -- '[rotate] wtproj docs/agent_history.md PASS size=0' "$HRLOG" 2>/dev/null \
+  && ok "rotate: 메인 체크아웃 세션 로그 라벨은 프로젝트 이름 그대로" || ng "rotate: 메인 체크아웃 세션 라벨이 바뀜"
+mkdir -p "$HRB/nohist"
+hrbrun "$HRB/nohist" >/dev/null
+grep -qF -- '[rotate] nohist SKIP no-history-file' "$HRLOG" 2>/dev/null \
+  && ok "rotate: 이력 파일 없음 → SKIP 로그 줄에 프로젝트 이름" || ng "rotate: SKIP 로그 줄의 라벨이 깨짐"
+
 echo "=== [19] git-add-all-guard (병행 세션 — 일괄 스테이징 차단, 명시 경로 통과) ==="
 # 2026-09-02 신설. 첫 판 결함 2건의 회귀 고정: ⓐ 단일 명령(마지막 세그먼트 개행 없음) 통과 ⓑ sh -c 래핑 종결자.
 R=$(repo r19)
@@ -440,25 +500,6 @@ w() { # $1=이름 $2=기대(warn|silent) $3=훅파일명 $4=명령 문자열
   if [ "$got" = "$2" ]; then PASS=$((PASS+1)); printf '  ✓ %s\n' "$1"
   else FAIL=$((FAIL+1)); printf '  ✗ %s (기대 %s, 실제 %s)\n' "$1" "$2" "$got"; fi
 }
-
-echo "[20] lsp-first-reminder — Java 전용 스코프 + 심볼 모양일 때만 발화(2026-09-03 축소)"
-w "--include='*.java' + camelCase 심볼 → 발화" warn lsp-first-reminder.sh 'grep -rn "readLsn" --include="*.java" CMS-Core/src'
-w "src/main/java 경로 + PascalCase → 발화" warn lsp-first-reminder.sh 'grep -rn "LsnService" CMS-Core/src/main/java'
-w "class 정의 검색 → 발화" warn lsp-first-reminder.sh 'grep -rn "class RoomServiceImpl" CMS-Core/src/main/java'
-w "메서드 호출형 createRoom( → 발화" warn lsp-first-reminder.sh 'grep -rn "createRoom(" CMS-Core/src/main/java'
-w "rg -tjava + 심볼 → 발화" warn lsp-first-reminder.sh 'rg -tjava "RoomMapper" CMS-Core'
-w "--include *.java + *.xml 혼합 → 침묵" silent lsp-first-reminder.sh 'grep -rn "readLsn" --include="*.java" --include="*.xml" CMS-Core/src'
-w "java 경로 + resources 경로 혼합 → 침묵" silent lsp-first-reminder.sh 'grep -rn "readLsn" CMS-Core/src/main/java CMS-Core/src/main/resources'
-w "모듈 루트(src) 만 → 침묵(혼합 트리)" silent lsp-first-reminder.sh 'grep -rn "readLsn" CMS-Core/src'
-w "매퍼 XML 디렉터리 → 침묵" silent lsp-first-reminder.sh 'grep -rn "cnvrsRoom" CMS-Core/src/main/resources/egovframework/mapper/'
-w "JS 디렉터리 → 침묵" silent lsp-first-reminder.sh 'grep -rn "App.confirm" CMS-Front/src/main/resources/static/resources/js/develop'
-w "한글 검색어 → 침묵" silent lsp-first-reminder.sh 'grep -rn "소통방" CMS-Core/src/main/java'
-w "밑줄 DB 식별자 → 침묵" silent lsp-first-reminder.sh 'grep -rn "tn_sample_room" --include="*.java" CMS-Core'
-w "대안(|) 갈래 전부 심볼 → 발화" warn lsp-first-reminder.sh 'grep -rnE "readLsn|readRoom" --include="*.java" CMS-Core'
-w "대안(|) 에 텍스트 갈래 섞임 → 침묵" silent lsp-first-reminder.sh 'grep -rnE "readLsn|room id" --include="*.java" CMS-Core'
-w "공백 든 문장 패턴 → 침묵" silent lsp-first-reminder.sh 'grep -rn "roomId = " CMS-Core/src/main/java'
-w "테스트 계수(@Test) → 침묵" silent lsp-first-reminder.sh 'grep -c "@Test" CMS-Core/src/test/java/kr/x/RoomServiceTest.java'
-w "docs 경로 → 침묵" silent lsp-first-reminder.sh 'grep -rn "readLsn" docs/'
 
 echo "[21] prod-db-guard — heredoc 본문 제외(실행 토큰만 판정)"
 t "cat >> 문서 heredoc 본문의 MariaDB·host= 문구 → 통과(오탐 회귀)" allow prod-db-guard.sh \
@@ -493,6 +534,15 @@ w "대입 없는 \$HOME → 침묵" silent zsh-glob-quote-guard.sh 'for x in $HO
 w "글롭 + 목록 변수 동시 → 경고" warn zsh-glob-quote-guard.sh 'V="a b"; grep -rn x --include=*.java $V'
 zgboth=$(json_cmd 'V="a b"; grep -rn x --include=*.java $V' "$TMP" | bash "$H/zsh-glob-quote-guard.sh" 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
 case "$zgboth" in *'[zsh 글롭 인용 경고]'*'[zsh 목록 변수 경고]'*) ok "글롭 + 목록 변수 동시 → 두 경고 합침";; *) ng "글롭 + 목록 변수 동시 → 두 경고 합침";; esac
+# here-string(<<<word)은 히어독이 아니다 — 그 뒤 줄의 미인용 글롭은 검사 대상이다.
+w "here-string(<<<) 뒤 줄의 --include=*.java → 경고" warn zsh-glob-quote-guard.sh $'cat <<<EOF\ngrep -rn y --include=*.java .'
+# 글롭 경고문에 옛 단정 문구(명령 전체를 실행하지)가 없고 인용 안내가 있다.
+zgmsg=$(json_cmd 'grep -rn foo --include=*.java src' "$TMP" | bash "$H/zsh-glob-quote-guard.sh" 2>/dev/null | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
+case "$zgmsg" in
+  *'명령 전체를 실행하지'*) ng "글롭 경고문이 '명령 전체를 실행하지 않는다'고 단정" ;;
+  *'값을 인용하세요'*) ok "글롭 경고문: 옛 단정 문구 없음 + 인용 안내" ;;
+  *) ng "글롭 경고문에 인용 안내가 없음" ;;
+esac
 
 echo "[23] mvn-am-guard — -pl 단독 빌드 경고(비차단)"
 w "mvn -pl 웹모듈 without -am → 경고" warn mvn-am-guard.sh 'mvn -q -pl CMS-Admin test -Dmaven.repo.local=/x'

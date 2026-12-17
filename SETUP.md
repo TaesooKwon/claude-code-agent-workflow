@@ -118,7 +118,6 @@ vi machine.env
    - **5g. 전역 deny 대조** — 라이브 `permissions.deny` 와 킷 템플릿 deny 를 대조(⚠ — 라이브에만 있음 / 템플릿에만 있는데 `settings-deny-kit-only.txt` 에 미등록 / 등록인데 템플릿에 없음(등록이 낡음), deny 가 문자열 배열이 아니면 판정 불가 ⚠ · 등록 항목이 라이브·템플릿에 다 있으면 ✓ 정보 — 킷 기본값 그대로).
 6. **JVM 빌드 관문(선택)** — `MAVEN_REPO`(machine.env 반영) 오프라인 레포 존재 여부(없으면 ⚠, 6절 참조).
 7. **Playwright 의존(선택)** — 시각검증 스킬의 `node_modules` 설치 여부(미설치 ⚠, 7절 참조).
-8. **Java LSP(jdtls, 선택)** — jdtls 심 설치·PATH 순서(⚠).
 9. **상시 로드 규약 크기·`.bak` 잔존** — 전역 `CLAUDE.md` 크기 상한, 라이브 `.bak` 파일 수(⚠ 비차단).
 
 **✗(실패)** 는 조치 필수, **⚠(경고)** 는 스택/선택 항목이라 해당 없으면 무시 가능.
@@ -147,7 +146,6 @@ vi machine.env
   안 쓰면 생략(검증은 수동/다른 수단으로).
 - **플러그인 클러스터 3키 — `statusLine`·`enabledPlugins`·`extraKnownMarketplaces`**: 라이브 settings.json의 이 3키는 **절대경로가 박혀 있어 그대로 복사하면 새 머신에서 깨진다**(statusLine=nvm node 경로+claude-hud dist 캐시경로, extraKnownMarketplaces=claude-hud github 소스). 그래서 **값 복사가 아니라 플러그인 설치로 재현**한다 — 설치하면 Claude Code가 이 3키를 머신에 맞는 경로로 **자동 기록**한다:
   - `claude-hud`(statusline) — 마켓플레이스 설치 후 `claude-hud:setup` 스킬로 `statusLine.command` 자동 등록. doctor 5절이 node 경로 유효성 검사.
-  - `jdtls-lsp`(Java LSP) — §11. `swift-lsp`는 라이브에서 `false`(비활성)라 재현 대상 아님.
   - 예외 = 내장 플러그인 끄기(`enabledPlugins` 의 `…@builtin: false`, 예: `cc-plugin-plugin-authoring`) — 설치로 재현되지 않아 템플릿에 값으로 둔다. 기존 `settings.json` 병합은 이 키를 건드리지 않으니 설치된 머신엔 손으로 넣는다.
 - **MCP DB 서버** — 회사 dev/운영 DB MCP는 접속정보·시크릿이라 킷에 없음. 템플릿 `enabledMcpjsonServers`엔 `__PROJECT__-dev-db` 플레이스홀더만 있으니 새 환경에서 실제 서버명으로 교체. 운영 DB MCP 는 `enabledMcpjsonServers` 에 넣지 않고(세션 시작 때 승인 질문), **서버명을 `-db` 로 끝나게(개발 DB 는 `-dev-db`·`-devserver-db` — 훅의 개발 접미사 명시 목록) 짓는다** — `destructive-cmd-ask.sh` 가 이름 규칙(소문자화해 `-db` 로 끝나고 개발 접미사가 아니면 ask)으로 확인창을 띄우고, settings matcher `Bash|mcp__.*-[Dd][Bb]__.*` 는 bootstrap 이 보장한다(서버명 교체 작업 없음, 실명은 킷에 넣지 않는다 — doctor [5e] 가 반출 검사). 라이브 `permissions.ask` 에 운영 서버명을 따로 적는 것은 선택(보조 층)이다(접속정보는 각 프로젝트 `.mcp.json`을 `bootstrap-project`로 배선, 비번은 env-var/`machine.env`).
 - **전역 MCP(context7)** — 시크릿 없는 공용 문서조회 MCP. 새 머신에서 한 번 등록: `claude mcp add context7 -- npx -y @upstash/context7-mcp`.
@@ -190,29 +188,6 @@ vi machine.env
 - **도메인 표준값** — 회사 코드체계(사용자유형·학교급 등). 새 회사 도메인으로 대체.
 - **회사 회귀 스위트** — 프로젝트별 E2E 케이스.
 - **standard-db-naming 원본 사전** — 원본 엑셀(`assets/*.xlsx`)은 프로젝트 고유 자료라 킷에 없다(gitignore). 공공데이터 공통표준용어 등을 `assets/` 에 두고 `scripts/build_dictionary_db.py` 로 sqlite 사전을 만든다(열 구성 = 스킬 `SKILL.md`).
-
-## 11. [선택] Java LSP(jdtls) — 코드 인텔리전스
-
-대형 JVM 멀티모듈에서 grep 대신 컴파일러 수준 탐색(goToDefinition·findReferences·incomingCalls 등)을 쓰기 위한 셋업. LSP 도구는 세션에서 ToolSearch `select:LSP`로 로드한다.
-
-**구성 3층:**
-
-```bash
-brew install jdtls                                        # 1) 바이너리 (Java 21+ 필요)
-claude plugin install jdtls-lsp@claude-plugins-official   # 2) 공식 플러그인 — .java에 jdtls 배선
-# 3) 래퍼 심 ~/.local/bin/jdtls — bootstrap-machine.sh가 자동 설치(global/bin/jdtls)
-```
-
-**심이 해결하는 함정 2개**(둘 다 실측으로 잡은 것):
-
-1. **JAVA_HOME 충돌** — 셸 기본 JAVA_HOME이 프로젝트 빌드용 Java 8이면 jdtls가 "requires at least Java 21"로 즉사. 심이 그 프로세스만 Java 21로 지정(빌드 환경 무영향).
-2. **Lombok 미처리** — javaagent 없으면 `@Getter`/`@Builder`/`@RequiredArgsConstructor` 바인딩이 깨져 **findReferences가 self만 반환**(goToDefinition·심볼 인덱스는 바인딩 불완전해도 동작해서 반쯤 되는 것처럼 보임 — 함정). 심이 로컬 maven 레포에서 lombok jar 최신판을 자동 탐색해 `--jvm-arg=-javaagent:`로 주입.
-
-**전제:** `~/.local/bin`이 PATH에서 homebrew보다 **앞**이어야 플러그인이 심을 집는다(doctor [8]이 검진).
-
-**운영 노트:**
-- 플러그인 `lspServers`는 **세션 시작 시 로드** — 설치/심 변경 직후엔 "No LSP server available for file type: .java". `/clear`로는 재로드 안 됨, **CLI 완전 재시작** 필요.
-- 인터페이스 메서드의 전체 지형 = **findReferences + goToImplementation 조합**(jdtls 관례상 findReferences는 오버라이드 구현 선언을 참조로 세지 않음). 구현체 기준 `incomingCalls`는 호출 메서드·위치까지 정확.
 
 ---
 

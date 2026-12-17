@@ -7,7 +7,7 @@ description: 레포의 한 도메인(기능 단위)을 감사하는 리포트 �
 
 > 출처: DietrichGebert/ponytail `skills/ponytail-audit/SKILL.md` @ 태그 v5.3.3(커밋 `7801d061243d7b753bad0e0b3c057cd250b11755` · 이 파일의 마지막 업스트림 변경 `2a1fe842d078` · 원문 sha256 앞 16자리 `2b3223a02c386d12`, 103줄) 개작.
 > 라이선스: MIT License, Copyright (c) 2026 DietrichGebert — 저작권 줄과 허가문 전문은 킷 `THIRD_PARTY_NOTICES.md` 의 DietrichGebert/ponytail 절.
-> 업스트림 대비 바꾼 점: ①지적마다 근거 `file:line` + **원문 그대로 인용** 의무, 직접 확인 못 한 근거는 `미검증` 라벨, 반증은 작성자가 아닌 다른 실행자 몫(시험 실사용에서 주석을 과장 인용한 사례 — 근거 = 전역 `rules-rationale/ponytail-ladder.md`) ②말미 근거 표(지적별 위치 + 실제로 친 확인 명령) 필수 ③큰 범위는 전문을 레포 밖 파일로 ④미사용 판정의 grep 은 개수로 센다 ⑤리포트 언어 = 한국어 ⑥마커 = 우리 표기 `ponytail: <한계> / <업그레이드 경로>`(업스트림 `shortcut:` 도 인식) ⑦하한선 5항목은 군살 지적 대상이 아님을 명시 ⑧인용 속 비밀값 가림 ⑨예시를 일반 예시로 축약 ⑩diff 단위 도구(`/simplify`·`/code-review`)와의 경계 한 줄 ⑪범위 = 레포 전체가 아니라 도메인 하나(업스트림 기본값은 레포 전체) ⑫제안 시점·운용 계약(읽기 전용 실행자·장부 대조·후속 흐름) 신설. 판정 순서·지적 분류·상한 20건·출력 골격은 업스트림 그대로.
+> 업스트림 대비 바꾼 점: 킷 `THIRD_PARTY_NOTICES.md` 의 DietrichGebert/ponytail 절.
 
 **이 스킬은 코드를 바꾸지 않는다.** 레포 안의 소스·설정·테스트 파일을 Edit·Write 하지 않고, 빌드·앱 기동·DB 쓰기도 하지 않는다 — 읽기·grep 만(리포트 파일은 레포 밖에만 쓴다, 4절). 사용자가 리포트를 보고 "2번, 5번 고쳐"라고 하면 그건 별도 구현 요청이다(그때는 그 작업의 규약을 따른다).
 

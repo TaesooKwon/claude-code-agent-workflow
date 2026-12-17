@@ -141,9 +141,4 @@ else  # jq 는 상단 얼리 가드로 보장됨
   rm -f "$tmpl" "$merged" 2>/dev/null
 fi
 
-# 7) jdtls 심(Java LSP, 선택) — ~/.local/bin 에 설치(~/.claude 밖). jdtls 미설치 머신에서도
-#    무해(호출 시 안내 후 종료). 실사용 셋업은 SETUP.md 11절(brew jdtls + jdtls-lsp 플러그인).
-install_file "$G/bin/jdtls" "$HOME/.local/bin/jdtls"
-[ "$DRY" = 0 ] && chmod +x "$HOME/.local/bin/jdtls" 2>/dev/null || true
-
 echo "=== 완료. 검진: ./doctor.sh ==="

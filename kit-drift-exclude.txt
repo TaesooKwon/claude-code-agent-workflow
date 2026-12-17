@@ -20,13 +20,12 @@ rules-rationale/session-mode-split.md
 hooks/agy-guard.sh
 hooks/agy-guard.test.sh
 hooks/peer-session-reminder.sh
+hooks/peer-session-reminder.test.sh
 hooks/peer-delegation-edit-reminder.sh
 hooks/peer-delegation-edit-reminder.test.sh
 hooks/peer-sessions-lib.sh
 hooks/seat-agy-reminder.sh
 hooks/seat-agy-reminder.test.sh
-# 아래 훅: 특정 레포·날짜에 묶인 일회성 개인 리마인더 — 이식 대상 아님.
-hooks/forensics-resume-reminder.sh
 # 아래 줄: 개인 Max 플랜 API 크레딧·팀 키·장부 종속 — 이식 대상 아님(2026-10-15 사용자 승인).
 rules-rationale/api-credit-modes.md
 # 아래 훅: Paseo 앱(MCP·세션 부록)·개인 API 크레딧 모드 종속 — 킷 기본 층 제외(2026-10-20 세팅 감사, 사용자 권장안 승인).
@@ -34,6 +33,7 @@ rules-rationale/api-credit-modes.md
 hooks/paseo-mcp-guard.sh
 hooks/paseo-mcp-guard.test.sh
 hooks/paseo-session-addendum.sh
+hooks/paseo-session-addendum.test.sh
 hooks/api-mode-reminder.sh
 hooks/api-mode-reminder.test.sh
 # 아래 훅: 특정 레포의 검증 계정 키체인 서비스명에 묶인 비밀번호 조회 차단 — 레포 고유값이라 이식 대상 아님(2026-11-17 드리프트 정리, 사용자 권장안).

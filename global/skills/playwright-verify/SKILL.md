@@ -17,7 +17,7 @@ description: >-
 차단·고비용·서브에이전트 공회전 전례). curl로는 못 보는 **JS 렌더 결과(ag-Grid 행·모달·
 iframe·동적 콘텐츠)** 를 Playwright 헤드리스/헤디드로 로그인→네비게이트→스크린샷→assert 한다.
 **메커니즘은 공유, 설정값(포트/컨텍스트패스/로그인/계정/셀렉터)은 각 레포에서 self-discover**
-(전파 원칙 [[propagate-agent-workflow]]).
+(전파 원칙 [[rule-propagation-crossrepo]]).
 
 ## 언제 쓰나
 - **시각·렌더 검증이면 기본으로 이 스킬**(claude-in-chrome 위임 시도 금지 — denied→하위에이전트 중첩 공회전).
@@ -54,7 +54,7 @@ grep -nE "server\.port|server\.servlet\.context-path" <WEB_MODULE>/src/main/reso
 
 ## 2) 스크린샷 저장 위치 — 각 레포 안에
 스크린샷은 `/tmp`가 아니라 **현재 작업 레포의 `docs/verify-shots/`** 에 저장한다(프로젝트별
-디렉터리). 이 디렉터리는 로컬 산출물이므로 각 레포 `.git/info/exclude`에 추가([SKILL-05]):
+디렉터리). 이 디렉터리는 로컬 산출물이므로 각 레포 `.git/info/exclude`에 추가:
 ```bash
 mkdir -p <REPO>/docs/verify-shots
 grep -qxF 'docs/verify-shots/' <REPO>/.git/info/exclude 2>/dev/null || echo 'docs/verify-shots/' >> <REPO>/.git/info/exclude
@@ -142,4 +142,4 @@ afterAll 은 성패와 무관하게 실행된다. 자체 컨텍스트가 필요�
   원복은 `test.afterAll` 에 둔다(5-1 ③). 삭제 confirm 같은 비가역 클릭은 하지 않는다.
 - 브라우저 검증은 `e2e-verify` 서브에이전트(백그라운드)가 기본이다 — 메인 컨텍스트를 아끼고 결과 요약만 받는다.
   서브에이전트가 브라우저 실행 권한에 막히면 재위임을 반복하지 말고 메인에서 직접 실행한다.
-- 관련: [[playwright-default-visual-verify]] · [[delegate-in-background]] · 빌드는 `harness` 스킬.
+- 관련: 빌드는 `harness` 스킬.

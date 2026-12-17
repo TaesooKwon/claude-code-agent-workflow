@@ -82,7 +82,7 @@
 ## 🔌 MCP
 - **DB 선검증 후 코딩:** `{{DB_MCP}}` 로 실스키마 확정(추측 금지). 사용 MCP = DB 한정(다른 MCP 로드·호출 금지, DB 도 작업 시만). <<< 설계서 MCP 를 쓰는 레포면 추가 >>>
 - **토큰 절약:** 큰 출력 `head`/`wc` 캡, grep 은 `-I`+`--include`(글롭 인용 — 훅 `zsh-glob-quote-guard` 경고)+`target/`·정적리소스 제외, MCP `SELECT *` 금지. 무관 전환 시 `/clear`, 커밋 종결 시 "새 세션 권장" 한 줄.
-- **심볼 탐색 = LSP 우선**(정의·참조·구현체 = findReferences+goToImplementation, jdtls 는 오버라이드를 참조로 안 셈). 텍스트 패턴은 grep. 셋업 절차·함정은 memory [[java-lsp-jdtls]].
+- **텍스트 패턴 탐색 = grep.**
 
 ## ♻️ 폐쇄형 학습 루프 (memory 중심)
 - **회상 = `MEMORY.md` 자동 로드**(강제 Read 의례 없음).

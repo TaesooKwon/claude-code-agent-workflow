@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# hook-policy: 강제=확인 · 도구부재=통과
+# hook-policy: 강제=확인 · 도구부재=차단
 # PreToolUse(Bash · 운영 DB MCP) 전역 훅 — 워킹트리·운영 DB 를 건드리는 호출에 사용자 확인(permissionDecision "ask")을 강제한다.
 #   settings 의 permissions.ask 는 auto 모드에서 확인창을 띄우지 않았다(2026-10-10 실측 1회) → 훅이 직접 ask 를 반환한다.
 #   대상: git checkout -- / . / -f · git restore(인덱스만 되돌리는 --staged/-S 단독 외 전부) · git reset --hard/--merge/--keep(위치 무관) ·
 #         git switch -f / --discard-changes · git stash(무인자·push·drop·clear) ·
 #         git clean 강제(-f/--force, -n/--dry-run 이면 통과) · find -delete / -exec·-execdir·-ok·-okdir rm|unlink(-exec 뒤 sudo·env·command 등 래퍼는 벗기고 본다 · 시작 경로가 전부 임시 디렉터리면 제외 — rm 과 같은 규칙, -H/-L·식 위치 -follow·-files0-from 이거나 ~ 로 시작하는 시작 경로가 있으면 제외 없음. 단 -exec 와 rm 사이에 래퍼가 끼거나 rm 에 {} 밖의 대상이 있으면 추가 관문 G-D1 이 그 rm -r 을 대상 기준으로 다시 봐 임시 시작 경로여도 ask) ·
 #         git branch 강제 삭제(-D·-Df·--delete --force·-d -f·긴 옵션 축약 등 순서·묶음 무관 — 병합 안 된 커밋 소실. -d 단독은 병합 안 된 브랜치를 git 이 거부하므로 통과) ·
-#         rm -r/-R(실행어 basename 기준 — /bin/rm 포함. 대상이 전부 임시 디렉터리면 제외, 단 대상에 { * ? [ $ ` 가 있거나 ~ 로 시작하는 대상(HOME 이 임시 디렉터리 아래여도)이 있으면 제외 없음) ·
+#         rm -r/-R(실행어 basename 기준 — /bin/rm 포함. 대상이 전부 절대 경로의 임시 디렉터리(낱말 경로와 심링크를 푼 실경로 둘 다 — 아래 in_tmp)면 제외, 단 대상에 { * ? [ $ ` 가 있거나 ~ 로 시작하는 대상(HOME 이 임시 디렉터리 아래여도)이 있으면 제외 없음) ·
 #         MCP 운영 DB 전 도구(서버명 규칙 — 소문자화해 -db 로 끝나고 개발 DB 접미사(-dev-db·-devserver-db)가 아닌 서버. 아래 MCP 분기 주석).
 #   추가 관문(판정 본문 끝 G-D1~G-D4 — 위 판정이 통과시킨 호출에만, 바뀌는 방향은 통과 → ask): 세그먼트 중간 rm·git·find 재판정
 #     (예약어 do·then·else·{·! 뒤, xargs·timeout·nice·sudo -u 경유, find -exec 뒤 래퍼를 낀 rm -r) · 셸 -c 본문 재판정(find -exec sh -c 포함) ·
@@ -25,6 +25,8 @@
 # shlex ValueError(닫히지 않은 따옴표 등 — 걷지 않은 히어독 본문의 영문 아포스트로피 포함)면 줄 단위로 다시 판정하고,
 #   혼자서도 파싱이 안 되는 줄에 rm·git 낱말이 있으면 판정 불가로 ask 다(앞 줄은 실행될 수 있다).
 #   값을 받는 래퍼 옵션(sudo -u·env -u 등) 뒤의 명령은 위 벗기기로는 못 보고, 추가 관문 G-D1 의 중간 낱말 재판정으로 본다.
+# ponytail: 임시 예외는 판정 시점의 파일 상태로 본다 — 같은 명령의 앞 세그먼트가 만든 링크(`ln -s <밖> /tmp/w/l; rm -rf /tmp/w/l/`)는 그때 없어 못 본다
+#   / 업그레이드 = 임시 예외를 명령의 첫 세그먼트로 한정하고, 뒤 세그먼트의 임시 대상 삭제는 "단독 명령으로 실행"을 안내하며 막는다.
 # ponytail: 명령 텍스트 파싱이라 $(…)·eval·별칭·변수 조립 형태는 샌다 / 업그레이드 = git 래퍼 또는 파일시스템 스냅샷(git stash create) 선기록.
 # ponytail: 따옴표 없는 문서 히어독(cat > a.md <<EOF) 본문의 $(…) 는 걷혀 판정되지 않고, git commit -F - 히어독 본문 줄은
 #   명령으로 판정돼 ask 가 뜰 수 있다 / 업그레이드 = 히어독 토큰 인용 여부로 걷기 판정 + -F - 본문 걷기(prod-db-guard 와 같은 규칙).
@@ -53,9 +55,34 @@ for c in $cands; do
   esac
 done
 IFS=$oifs; set +f
-# jq·python3 부재는 조용히 통과(Bash 분기) — 레포 deny 규칙이 rm -rf·reset --hard·clean -f 를 따로 막는다.
-command -v jq >/dev/null 2>&1 || exit 0
-command -v python3 >/dev/null 2>&1 || exit 0
+# jq·python3 부재(Bash 분기) = 판정 불가 → ask(통과하지 않는다 — 허용 목록 사고). 출력은 도구 없이 고정 JSON.
+#   아래 싼 선필터(부분 문자열 git·rm·find)와 같은 범위만 묻고, 판정은 외부 명령 없이 셸 case 로 한다(판정 명령이 실패해 통과로 떨어지지 않게).
+#   jq 있음 = tool_name 이 Bash 일 때 command 에서 찾는다.
+#   jq 없음 = 위에서 원문으로 읽은 tool_name 후보(cands)가 모두 평범한 식별자(영숫자·_.:-)이고 Bash 가 아닐 때만 Bash 호출이 아니라고 보고
+#     통과한다(운영 DB MCP 는 위 분기가 이미 ask). 후보를 못 읽었거나 후보에 그 밖의 글자(JSON 이스케이프·공백 등)가 섞였으면 Bash 일 수
+#     있다고 보고 계속 — 원문의 "tool_input" 키 뒤쪽에서 찾는다(봉투 필드 permission_mode 등을 빼려고 ·
+#     키가 없으면 원문 전체). 그 뒤쪽에 JSON \u 이스케이프가 있으면 거르지 않는다(command 를 풀면 낱말이 나올 수 있다).
+if ! command -v jq >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+  if command -v jq >/dev/null 2>&1; then
+    [ "$tool" = Bash ] || exit 0
+    c=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)
+    case "$c" in *git*|*rm*|*find*) ;; *) exit 0 ;; esac
+  else
+    if [ -n "$cands" ]; then
+      notbash=1
+      while IFS= read -r c; do
+        case "$c" in Bash|*[!A-Za-z0-9_.:-]*) notbash=0 ;; esac
+      done <<EOF_CANDS
+$cands
+EOF_CANDS
+      [ "$notbash" = 0 ] || exit 0
+    fi
+    rest=${input#*\"tool_input\"}
+    case "$rest" in *'\u'*) ;; *git*|*rm*|*find*) ;; *) exit 0 ;; esac
+  fi
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[파괴명령] 판정 도구(jq·python3)가 없어 이 명령을 판정하지 못했다 — 사용자 확인"}}'
+  exit 0
+fi
 
 ask() {
   jq -n --arg r "$1" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
@@ -244,6 +271,15 @@ import os, re, shlex
 cmd = os.environ["CMD"]
 hcwd = os.environ.get("HCWD") or "/"  # 상대 경로는 훅 프로세스가 아니라 도구 호출의 cwd 기준
 tmp_roots = tuple(p.rstrip("/") + "/" for p in (os.environ.get("TMPD", "/tmp"), "/tmp", "/private/tmp", "/var/folders"))
+# 임시 디렉터리 예외는 절대 경로 대상이고, 낱말 그대로의 경로와 심링크를 푼 실경로가 둘 다 임시 루트 아래일 때만 준다.
+#   상대 경로 = 같은 명령의 앞 세그먼트(cd 등)가 기준 디렉터리를 바꿨을 수 있어 어디를 가리키는지 판정하지 못한다 → 예외 없음.
+#   심링크 = 임시 디렉터리 안의 링크가 밖을 가리키면(…/lnk/ · …/lnk/sub) 낱말만으로는 임시처럼 보이지만 지워지는 것은 밖이다.
+#   링크 자체를 지우는 형태(…/lnk)도 실경로 기준이라 묻는다(묻는 쪽으로 실패).
+real_roots = tuple(sorted(set(tmp_roots) | {os.path.realpath(p).rstrip("/") + "/" for p in tmp_roots}))
+def in_tmp(t):
+    if not t.startswith("/"):
+        return False
+    return os.path.normpath(t).startswith(tmp_roots) and os.path.realpath(t).startswith(real_roots)
 GLOBISH = set("{*?[$" + chr(96))  # chr(96) = 백틱 — $( ) 안 히어독에 문자 그대로 두면 bash 파서가 짝을 찾는다
 WRAPPERS = {"command", "sudo", "nohup", "time", "exec", "env"}
 FIND_EXEC = ("-exec", "-execdir", "-ok", "-okdir")
@@ -354,8 +390,7 @@ def judge(a):
             return None
         targets = [x for x in a[1:] if not x.startswith("-")]
         globish = any(set(t) & GLOBISH for t in targets)
-        if targets and not globish and all(
-                not t.startswith("~") and os.path.normpath(os.path.join(hcwd, os.path.expanduser(t))).startswith(tmp_roots) for t in targets):
+        if targets and not globish and all(in_tmp(t) for t in targets):
             return None
         return "rm -r " + " ".join(targets[:3])
     if exe == "find":
@@ -380,7 +415,7 @@ def judge(a):
         if "-delete" not in expr and not rm_exec:
             return None
         if given and not follow and "-follow" not in expr and "-files0-from" not in expr and not any(set(t) & GLOBISH for t in starts) and all(
-                not t.startswith("~") and os.path.normpath(os.path.join(hcwd, os.path.expanduser(t))).startswith(tmp_roots) for t in starts):
+                in_tmp(t) for t in starts):
             return None
         return "find " + " ".join(starts[:3]) + (" -delete" if "-delete" in expr else " -exec rm")
     if exe != "git": return None
