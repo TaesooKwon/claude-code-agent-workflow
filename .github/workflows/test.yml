@@ -85,9 +85,11 @@ jobs:
             global/hooks/write-overwrite-guard.test.sh \
             global/skills/agent-audit/scripts/skill-usage-report.test.sh \
             global/skills/harness/harness.test.sh \
+            global/skills/memory-hygiene/scripts/scan.test.sh \
             test-bootstrap-machine-exec.sh \
             test-bootstrap-settings-merge.sh \
             test-doctor-deny.sh \
+            test-doctor-5e.sh \
             test-doctor-drift.sh \
             test-doctor-snapshot.sh; do
             echo "::group::$t"
