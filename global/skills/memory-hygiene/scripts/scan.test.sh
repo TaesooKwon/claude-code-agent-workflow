@@ -14,7 +14,7 @@ ok() { run=$((run + 1)); if [ "$1" = 0 ]; then passed=$((passed + 1)); else echo
 FH="$T/home"; REPO="$T/repo"
 MEM="$FH/.claude/projects/$(printf '%s' "$REPO" | sed 's#/#-#g')/memory"
 mkdir -p "$MEM" "$REPO" "$FH/.claude-team"
-printf '# 전역\n- 규칙 [[fb-in-global]]\n' > "$FH/.claude/CLAUDE.md"
+printf '# 전역\n- 규칙 [[fb-in-global]]\n- 글자 하나가 다른 이름 fb-zxdot\n' > "$FH/.claude/CLAUDE.md"
 printf '# 레포\n- 규칙 [[fb-in-repo]]\n' > "$REPO/CLAUDE.md"
 printf '# 좌석\n- 규칙 fb-in-seat\n' > "$FH/.claude-team/rules-lite.md"
 
@@ -42,8 +42,10 @@ mk proj-abs.md     meta:project  '항상 이렇게 한다.'
 mk fb-toplevel.md  top:feedback  '항상 이렇게 한다.'
 # 절대 표지가 description 에만 있고 본문엔 없음 → A 불충족
 { echo '---'; echo 'name: fb-desc-only'; echo 'description: "금지 규칙처럼 보이는 설명"'; echo 'metadata:'; echo '  type: feedback'; echo '---'; echo; echo '평범한 메모.'; } > "$MEM/fb-desc-only.md"
+# 이름에 정규식 특수문자(.)가 든 파일 — 규약에 글자 하나가 다른 이름(fb-zxdot)이 있어도 '규약에 있음'이 되면 안 된다
+mk fb-z.dot.md     meta:feedback '항상 대조한다.'
 { echo '# 색인'
-  for n in fb-p1 fb-p2 fb-in-global fb-in-repo fb-in-seat proj-abs fb-toplevel; do echo "- [$n]($n.md) — 표본"; done
+  for n in fb-p1 fb-p2 fb-in-global fb-in-repo fb-in-seat proj-abs fb-toplevel fb-z.dot; do echo "- [$n]($n.md) — 표본"; done
   echo "- [옛 항목](old-fb-soft.md) — 이름 끝이 fb-soft.md 와 같은 다른 파일(부분 일치로 fb-soft.md 가 색인된 것으로 보이면 안 된다)"
 } > "$MEM/MEMORY.md"
 
@@ -62,7 +64,7 @@ for h in '--- [1]' '--- [2]' '--- [3]' '--- [4]' '--- [5]'; do
   printf '%s' "$out" | grep -qF -- "$h"; ok $? "기존 섹션 유지: $h"
 done
 printf '%s' "$out" | grep -qF -- '--- [6]'; ok $? "[6] 섹션 출력"
-[ "$(sec "$out" '[1순위')" = 'fb-in.md fb-p1.md' ]; ok $? "1순위 = fb-in.md fb-p1.md (실제: $(sec "$out" '[1순위'))"
+[ "$(sec "$out" '[1순위')" = 'fb-in.md fb-p1.md fb-z.dot.md' ]; ok $? "1순위 = fb-in.md fb-p1.md fb-z.dot.md (실제: $(sec "$out" '[1순위'))"
 [ "$(sec "$out" '[2순위')" = 'fb-p2.md' ]; ok $? "2순위 = fb-p2.md (실제: $(sec "$out" '[2순위'))"
 [ "$(sec "$out" '[MEMORY.md 색인에 없는')" = 'fb-desc-only.md fb-in.md fb-soft.md' ]; ok $? "색인 누락 = fb-desc-only.md fb-in.md fb-soft.md (실제: $(sec "$out" '[MEMORY.md 색인에 없는'))"
 ! printf '%s' "$out" | grep -qF -- '건너뜀'; ok $? "규약 파일이 전부 있으면 건너뜀 표시 없음"
@@ -72,7 +74,7 @@ printf '%s' "$out" | grep -qF -- '--- [6]'; ok $? "[6] 섹션 출력"
 rm "$FH/.claude-team/rules-lite.md"
 out=$(env HOME="$FH" bash "$SCAN" "$REPO" 2>&1)
 printf '%s' "$out" | grep -qF -- "건너뜀 — 읽을 수 없음: $FH/.claude-team/rules-lite.md"; ok $? "좌석 규약 부재 — 건너뜀 출력"
-[ "$(sec "$out" '[1순위')" = 'fb-in-seat.md fb-in.md fb-p1.md' ]; ok $? "좌석 규약 부재 — 1순위 = fb-in-seat.md fb-in.md fb-p1.md (실제: $(sec "$out" '[1순위'))"
+[ "$(sec "$out" '[1순위')" = 'fb-in-seat.md fb-in.md fb-p1.md fb-z.dot.md' ]; ok $? "좌석 규약 부재 — 1순위 = fb-in-seat.md fb-in.md fb-p1.md fb-z.dot.md (실제: $(sec "$out" '[1순위'))"
 
 echo "Tests run: $run, passed: $passed, failed: $((run - passed))"
 [ "$run" -gt 0 ] && [ "$passed" -eq "$run" ]

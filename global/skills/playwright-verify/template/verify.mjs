@@ -3,7 +3,7 @@
  * 사용법: 상단 CONFIG 를 레포별 self-discover 값으로 채우고, STEPS 를 화면에 맞게 편집.
  *   node verify.mjs            (헤드리스)
  *   HEADED=1 node verify.mjs   (창 띄워 관전; slowMo 적용)
- * 실행은 playwright 가 설치된 디렉터리(npm i 한 곳)에서. CONFIG.SHOTS 는 "각 레포 docs/verify-shots" 절대경로.
+ * 실행 위치는 가리지 않는다(아래 createRequire 가 스킬 폴더의 설치를 쓴다 — 설치 = 스킬 폴더에서 npm ci). CONFIG.SHOTS 는 "각 레포 docs/verify-shots" 절대경로.
  */
 import { createRequire } from 'module';
 import { mkdirSync } from 'fs';

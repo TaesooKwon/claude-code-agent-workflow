@@ -18,7 +18,7 @@ claude --version          # 설치 확인
 ```
 
 > 순서 주의: Claude Code를 한 번 띄우면 `~/.claude/settings.json`이 선생성될 수 있다. 그래도 킷 훅 등록은 들어간다 —
-> `bootstrap-machine.sh`는 기존 `settings.json`을 통째로 덮어쓰지 않고 병합한다 — **`hooks.Stop` 을 킷 템플릿 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다)하고, PreToolUse 에 `destructive-cmd-ask` 등록을 보장하고(matcher 가 킷 것으로 바뀔 수 있다 — 조건은 `bootstrap-machine.sh` 의 settings jq), Stop 밖 이벤트에서 템플릿의 훅이 같은 이벤트에 없으면(스크립트 파일명 기준 — hook-obs 래퍼 꼴도 등록으로 센다) 템플릿의 matcher 그룹째 뒤에 붙이고, `permissions.deny` 가 아예 없으면 킷 deny 를 넣는다. 그 밖(statusline·MCP·기존 hooks 등록·순서·matcher·기존 권한)은 보존, 바꾸기 전 `.bak-<시각>` 백업(4절). 기존 파일이 이상 형식이면 건드리지 않고 `✗ settings.json 갱신 실패` 를 안내한다.
+> `bootstrap-machine.sh`는 기존 `settings.json`을 통째로 덮어쓰지 않고 병합한다 — **`hooks.Stop` 을 킷 템플릿 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다)하고, PreToolUse 에 `destructive-cmd-ask` 등록을 보장하고(matcher 가 킷 것으로 바뀔 수 있다 — 조건은 `bootstrap-machine.sh` 의 settings jq), Stop 밖 이벤트에서 템플릿의 훅이 같은 이벤트에 없으면(스크립트 파일명 기준 — hook-obs 래퍼 꼴도 등록으로 센다) 템플릿의 matcher 그룹째 뒤에 붙이고, 이미 있는 같은 훅 등록에 `onFailure` 가 없으면 템플릿 값을 넣고(값이 있으면 그대로), `permissions.deny` 가 아예 없으면 킷 deny 를 넣고, `permissions.ask` 엔 템플릿 규칙 중 기존 allow·ask·deny 어디에도 없는 것을 뒤에 붙인다. 그 밖(statusline·MCP·기존 hooks 등록·순서·matcher·기존 권한 항목)은 보존, 바꾸기 전 `.bak-<시각>` 백업(4절). 기존 파일이 이상 형식이면 건드리지 않고 `✗ settings.json 갱신 실패` 를 안내한다.
 
 ## 1. 사전 프로그램 설치 (mac)
 
@@ -95,7 +95,7 @@ vi machine.env
 - `~/.claude/agent-scaffold/` — 새 레포 부트스트랩용 스캐폴드
 - `~/.claude/agents/` — 에이전트 정의(있으면)
 - `~/.claude/CLAUDE.md` — 전역 규약
-- `~/.claude/settings.json` — 없으면 설치. **이미 있으면 jq로 `hooks.Stop` 을 킷 템플릿 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다)하고, PreToolUse 에 `destructive-cmd-ask` 등록을 보장하고(matcher 가 킷 것으로 바뀔 수 있다 — 조건은 `bootstrap-machine.sh` 의 settings jq), 템플릿의 그 밖 이벤트 훅 중 같은 이벤트에 없는 것을 추가하고(스크립트 파일명 기준 — 판정 규칙은 그 jq 의 `hnames`), `permissions.deny` 가 아예 없으면 킷 deny 를 넣는다. 그 밖(statusline·MCP·기존 hooks 등록·기존 권한)은 보존, 바꾸기 전 `.bak-<시각>` 백업. 멱등(이미 정합이면 "동일") · `--dry-run` 은 추가될 등록(`이벤트:파일명`)을 안내만 한다 · 기존 파일이 이상 형식이면 그대로 두고 실패 안내. `jq`/`python3`/`git` 없으면 스크립트가 **최상단에서 즉시 중단**(exit 1)하고 `brew install` 안내 — 설치되는 훅 전부가 이 3종에 의존하므로 "설치는 됐는데 훅이 조용히 깨짐"을 원천 차단.
+- `~/.claude/settings.json` — 없으면 설치. **이미 있으면 jq로 `hooks.Stop` 을 킷 템플릿 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다)하고, PreToolUse 에 `destructive-cmd-ask` 등록을 보장하고(matcher 가 킷 것으로 바뀔 수 있다 — 조건은 `bootstrap-machine.sh` 의 settings jq), 템플릿의 그 밖 이벤트 훅 중 같은 이벤트에 없는 것을 추가하고(스크립트 파일명 기준 — 판정 규칙은 그 jq 의 `hnames`), 이미 있는 같은 훅 등록에 `onFailure` 가 없으면 템플릿 값을 넣고(값이 있으면 그대로), `permissions.deny` 가 아예 없으면 킷 deny 를 넣고, `permissions.ask` 엔 템플릿 규칙 중 기존 allow·ask·deny 어디에도 없는 것을 뒤에 붙인다. 그 밖(statusline·MCP·기존 hooks 등록·기존 권한 항목)은 보존, 바꾸기 전 `.bak-<시각>` 백업. 멱등(이미 정합이면 "동일") · `--dry-run` 은 추가될 등록(`이벤트:파일명`)·onFailure 를 넣을 기존 등록·추가될 ask 규칙을 안내만 한다 · 기존 파일이 이상 형식이면 그대로 두고 실패 안내. `jq`/`python3`/`git` 없으면 스크립트가 **최상단에서 즉시 중단**(exit 1)하고 `brew install` 안내 — 설치되는 훅 전부가 이 3종에 의존하므로 "설치는 됐는데 훅이 조용히 깨짐"을 원천 차단.
 
 ## 5. doctor.sh 검진
 
@@ -115,7 +115,9 @@ vi machine.env
    - **5b. settings.json 키 드리프트** — 라이브 top-level 키가 킷 템플릿에 있는지, 이벤트별 훅 등록 집합이 같은지(⚠ — `kit-drift-exclude.txt` 의 `hooks/` 줄은 뺀다).
    - **5c. 내용 드리프트** — `hooks`·`agent-scaffold`·`skills`·`agents` 를 토큰 치환 후 라이브와 대조, 라이브에만 있는 전역 훅 역방향 검출(⚠).
    - **5d. 팀 좌석+Paseo 모듈(선택)** — (공개 스냅샷에는 모듈이 없어 "모듈 패키지 없음 — 건너뜀"으로 끝난다) `~/.claude-team` 이 있거나 모듈 훅이 등록된 머신에서만: 모듈 훅 설치·`+x`·패키지와 동일성, 등록, 좌석 필수 링크(`CLAUDE.md` → `rules-lite.md`, 나머지 → `~/.claude`), `lite.json` 필수 제외 경로(좌석 `CLAUDE.md` 를 제외하면 ⚠), `~/.claude-team/run` 권한 700, 좌석 bin, 셸 rc 의 `claude-team` 별칭에 `--append-system-prompt-file` 이 남았으면 ⚠, 전역 「추가」 조항, Paseo `claude-team` provider(없음·`claude-seat.sh` 없음·`--append-system-prompt-file` 있음, 래퍼가 있으면 래퍼 파일·`CLAUDE_SEAT_BIN`·`CLAUDE_SEAT_LITE` 중 하나라도 없거나 쓸 수 없으면 ⚠, 읽기 전용). 해당 없으면 "건너뜀". 설치 절차 = 모듈의 `INSTALL.md`(공개 스냅샷 미포함).
+   - **5e. 실패 시 차단 훅 등록** — 킷 템플릿에서 `onFailure: "block"` 인 훅 등록마다 라이브 같은 이벤트에 등록이 있는지, 그 등록의 `onFailure` 가 `block` 인지, 등록이 가리키는 훅 파일이 있는지·직접 실행하면 실행 비트가 있는지(⚠ · 모듈 조각의 등록은 5d · 템플릿·라이브 hooks 를 못 읽으면 판정 불가 ⚠), `destructive-cmd-ask` matcher 가 Bash·운영 DB MCP 를 받는지, 킷에 운영 DB 실명이 없는지.
    - **5g. 전역 deny 대조** — 라이브 `permissions.deny` 와 킷 템플릿 deny 를 대조(⚠ — 라이브에만 있음 / 템플릿에만 있는데 `settings-deny-kit-only.txt` 에 미등록 / 등록인데 템플릿에 없음(등록이 낡음), deny 가 문자열 배열이 아니면 판정 불가 ⚠ · 등록 항목이 라이브·템플릿에 다 있으면 ✓ 정보 — 킷 기본값 그대로).
+   - **5i. 확인(ask) 규칙 대조** — 템플릿 `permissions.ask` 규칙 중 라이브 allow·ask·deny 어디에도 없는 것(⚠ — 라이브 반영은 `scripts/live-edit.sh`, 일부러 뺀 규칙은 allow 나 deny 에 같은 규칙을 두면 사용자 결정으로 보고 경고하지 않는다), 라이브에만 있는 ask 규칙은 건수만(값 미출력), permissions 를 못 읽으면 판정 불가 ⚠.
 6. **JVM 빌드 관문(선택)** — `MAVEN_REPO`(machine.env 반영) 오프라인 레포 존재 여부(없으면 ⚠, 6절 참조).
 7. **Playwright 의존(선택)** — 시각검증 스킬의 `node_modules` 설치 여부(미설치 ⚠, 7절 참조).
 9. **상시 로드 규약 크기·`.bak` 잔존** — 전역 `CLAUDE.md` 크기 상한, 라이브 `.bak` 파일 수(⚠ 비차단).
@@ -135,7 +137,7 @@ vi machine.env
 ## 7. [선택] 킷 범위 밖 항목 (간단 안내)
 
 `settings.json.template`은 이식 가능한 공통(권한·훅 등록 `hooks`·`theme`·팀 에이전트 플래그 `env.CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS=1`·`teammateMode`·`enabledMcpjsonServers` 플레이스홀더)을 담는다.
-> ⚠️ **적용 시점 주의:** `bootstrap-machine.sh`는 **settings.json 이 없으면 템플릿을 통째로 설치**(→ theme·팀 플래그·MCP 전부 적용), **이미 있으면 `hooks.Stop` 을 킷 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다 — 백업 .bak-<시각>)하고 `destructive-cmd-ask` 등록 보장·빠진 킷 훅 등록 추가·deny 가 없을 때만 킷 deny 주입(4절) 외의 키(theme·env·MCP·기존 권한)는 **기존값 보존**(덮어쓰지 않음). 즉 위 신규 키는 **새(빈) 머신에서만 자동 반영**되고, 기존 settings.json 이 있는 머신엔 수동으로 추가한다.
+> ⚠️ **적용 시점 주의:** `bootstrap-machine.sh`는 **settings.json 이 없으면 템플릿을 통째로 설치**(→ theme·팀 플래그·MCP 전부 적용), **이미 있으면 `hooks.Stop` 을 킷 것으로 통째 교체**(라이브에만 있는 Stop 원소는 사라진다 — 백업 .bak-<시각>)하고 `destructive-cmd-ask` 등록 보장·빠진 킷 훅 등록 추가·기존 등록에 빠진 `onFailure` 추가·deny 가 없을 때만 킷 deny 주입·빠진 ask 규칙 추가(4절) 외의 키(theme·env·MCP·기존 권한 항목)는 **기존값 보존**(덮어쓰지 않음). 즉 위 신규 키는 **새(빈) 머신에서만 자동 반영**되고, 기존 settings.json 이 있는 머신엔 수동으로 추가한다.
 
 아래는 머신·플러그인·시크릿 고유라 킷에서 제외 — 필요하면 수동 구성:
 

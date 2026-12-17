@@ -126,6 +126,15 @@ _detect DETECT "G3 git 과 서브커맨드 사이 줄 잇기"  "$(printf 'git \\
 _detect DETECT "G3 옵션 뒤 줄 잇기"                 "$(printf 'git -C /r \\\n  commit -m y')"
 _detect DETECT "G4 \\git(별칭 회피)"                '\git commit -m y'
 
+# 2026-12-17 N1 — 긴 전역옵션은 이름으로 값 유무를 가리지 않는다(종전 판은 이름 목록 밖의 값 받는 옵션 뒤 커밋을 놓쳤다)
+_detect DETECT "N1 --config-env 값 뒤"               'git --config-env k=v commit -m y'
+_detect DETECT "N1 --attr-source 값 뒤"              'git --attr-source HEAD commit -m y'
+_detect DETECT "N1 --shallow-file 값 뒤"             'git --shallow-file /tmp/s commit -m y'
+_detect DETECT "N1 모르는 긴 옵션 + 값 뒤"           'git --future-opt val commit -m y'
+_detect DETECT "N1 값 받는 옵션 둘 연속"             'git --attr-source HEAD --config-env k=v commit -m y'
+_detect DETECT "N1 값 뒤 플래그"                     'git --shallow-file /tmp/s --no-pager commit -m y'
+_detect DETECT "N1 공백 든 인용값 뒤"                'git --attr-source "my tree" commit -m y'
+
 echo "== 커밋 탐지 — 음성(관여하면 안 된다) =="
 _detect none "--grep 값으로만 등장"            'git log --grep=commit --oneline -5'
 _detect none "config 키 이름으로만 등장"       'git config commit.template /tmp/x'
@@ -138,8 +147,41 @@ _detect none "G2 대조: 공백 든 따옴표 값 뒤 status"  'git -C "/a b" st
 _detect none "G2 대조: 따옴표 값 뒤 log -- commit"    'git -c x="a b" log -- commit'
 _detect none "G3 대조: git 아닌 줄 잇기"              "$(printf 'echo a \\\nb commit')"
 
+# 2026-12-17 N1 대조 — 긴 옵션 값으로 진짜 서브커맨드를 먹은 뒤에도, 다음 낱말이 옵션 꼴이 아니면 commit 까지 가지 않는다
+_detect none "N1 대조: --attr-source 값 뒤 status"       'git --attr-source HEAD status'
+_detect none "N1 대조: --git-dir 값 뒤 log --oneline"    'git --git-dir /x log --oneline'
+_detect none "N1 대조: --no-pager log -- commit"         'git --no-pager log -- commit'
+_detect none "N1 대조: --config-env 값 뒤 log --grep="   'git --config-env k=v log --grep=commit'
+
+# 2026-12-17 N1 빈 붙임 값 — `--이름=` 뒤 값이 비어도 옵션으로 넘긴다(git 은 서브커맨드까지 간다)
+_detect DETECT "N1 --namespace= 빈 값 뒤"                'git --namespace= commit -m y'
+_detect DETECT "N1 --attr-source= 빈 값 뒤"              'git --attr-source= commit -m y'
+_detect DETECT "N1 --exec-path= 빈 값 뒤"                'git --exec-path= commit -m y'
+
+# 2026-12-17 N1 값 없는 전역 플래그 허용 목록 — 목록 낱말은 -p 로 바꿔 판정한다(값 자리로 읽지 않는다)
+if git_has_subcommand 'git --no-pager grep -n add .' add; then _got=DETECT; else _got=none; fi
+_judge none "$_got" "N1 목록: --no-pager grep -n add .(add 판정)"
+_detect none   "N1 목록: --no-pager log --grep commit -n 5"  'git --no-pager log --grep commit -n 5'
+if git_has_subcommand 'git --no-optional-locks stash push -m wip' push; then _got=DETECT; else _got=none; fi
+_judge none "$_got" "N1 목록: --no-optional-locks stash push(push 판정)"
+_detect none   "N1 목록: --no-pager show commit"             'git --no-pager show commit'
+_detect none   "N1 목록: 연달은 플래그 둘 다 바뀜"           'git --no-pager --bare show commit'
+_detect none   "N1 목록: 여러 줄 — 줄마다 바뀜"              "$(printf 'git --no-pager log --grep commit\ngit --bare show commit')"
+_detect DETECT "N1 목록: 연달은 플래그 뒤 커밋"              'git --no-pager --bare commit'
+_detect DETECT "N1 목록: 여러 줄 둘째 줄 커밋"               "$(printf 'echo x\ngit --no-pager --bare commit')"
+_detect DETECT "N1 목록: -C 의 값 자리 낱말은 낱말 수 유지"  'git -C --bare commit'
+_detect DETECT "N1 목록: 낱말이 정확히 같지 않으면(=1) 안 바꿈" 'git --no-pager=1 commit'
+# 알고 받는 과차단 고정(lib 머리 주석의 ponytail) — 목록 밖 긴 옵션 뒤 진짜 서브커맨드(show)를 값으로도 읽어 commit 을 서브커맨드로 본다.
+#   기대값은 현행 동작의 고정일 뿐 합격 판정이 아니다.
+_detect DETECT "N1 알고 받는 과차단: --future-opt show commit" 'git --future-opt show commit'
+# 플래그 바꾸기의 sed 가 실패하면 원문으로 판정한다(과차단 쪽) — 가짜 sed 로 그 스크립트만 실패시킨다
+_fsed=$(mktemp -d) && printf '%s\n' "$_fsed" >> "$REGISTRY"
+printf '#!/bin/bash\ncase "$*" in *no-pager\\|paginate*) cat >/dev/null; exit 1 ;; esac\nexec /usr/bin/sed "$@"\n' > "$_fsed/sed"; chmod +x "$_fsed/sed"
+PATH="$_fsed:$PATH" _detect DETECT "N1 목록: sed 실패 → 원문 판정(과차단 쪽)" 'git --no-pager show commit'
+
 echo "== 문서화된 한계(비감지가 기대값 — 의도적 우회는 못 막는다) =="
 _detect none "변수 조립 호출"                  'g=git; $g commit'
+_detect none "공백 든 명령 치환 값(lib 머리 ponytail)" 'git -C $(git rev-parse --show-toplevel) commit'
 
 echo "== 인용 스트립 계약(git_strip_quoted) =="
 _detect_stripped none   "인용문 안에만(큰따옴표)"   'echo "먼저 git commit 을 치세요"'

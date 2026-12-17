@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 # 공용 라이브러리 — git 서브커맨드 탐지(DRY). 소비 훅 모집단 = `grep -ln git_has_subcommand .claude/hooks/*.sh`.
 # git 과 SUBCMD 사이에 전역옵션이 0개 이상 끼어도 매칭한다(옵션 값 = 아래 _GIT_OPTVAL 허용 형태 — 공백 든 따옴표 값 포함):
-#   -C /path(공백형) · -c k=v · --long[=val] ·
-#   --git-dir /x · --work-tree /x(공백-값형 롱옵션) · 단일 플래그(-p 등).
+#   -C /path(공백형) · -c k=v · 단일 플래그(-p 등) ·
+#   긴 옵션 --long · --long=val(빈 값 포함) · --long val — 값 없는 전역 플래그 허용 목록(git_has_subcommand 안)에 든
+#   이름은 플래그로 읽고, 그 밖의 긴 옵션은 이름으로 값 유무를 가리지 않고 셋 다 허용한다(기본값 = 다음 낱말을 값으로
+#   받을 수도 있다). 어느 한 해석으로든 SUBCMD 가 서브커맨드 자리에 오면 매칭한다
+#   — 값 받는 옵션(`git --attr-source HEAD commit` 류)이 이름 목록 누락으로 미탐이 되지 않게.
+# ponytail: 허용 목록 밖의 값 없는 긴 옵션 뒤 진짜 서브커맨드를 값으로도 읽어, 그 뒤 낱말이 SUBCMD 면 매칭한다(과차단)
+#   — 예 `git --future-opt show commit` / 업그레이드 = git 이 새 값 없는 전역 플래그를 들이면 허용 목록에 더한다.
+# ponytail: 공백 든 명령 치환 값(`git -C $(git rev-parse --show-toplevel) commit`)은 _GIT_OPTVAL 이 한 값으로 읽지 못해
+#   미탐이다 / 업그레이드 = _GIT_OPTVAL 에 `$(…)` 조각을 더한다.
 #   ※ 붙임형 -C/path 도 매칭하지만 이는 방어심층일 뿐 — git 자신이 'unknown option'으로 거부하는
 #     비-유효 문법이라 실제 우회 벡터는 아니다(2026-07-10 실측: `git -C/tmp …` → unknown option).
 # 반면 'git log --grep=commit' · 'git config commit.x' 류는 비매칭 유지(SUBCMD 가 독립 토큰이어야 함).
@@ -19,6 +26,8 @@
 # 배경: ①여러 가드가 동일 정규식을 복붙(수정 시 사본마다 동기화)하던 것을 공용 lib로 통합(DRY).
 #   ②옵션 커버리지 보강 — 실제 유효 git 문법이면서 지난 세션 정규식이 놓치던 '공백-값형 롱옵션'
 #     (예: `git --git-dir /x commit` — 2026-07-10 실측 유효)을 여기서 포함. (붙임형 -C/path 는 위 주석대로 비-위협.)
+#   ③공백-값형 롱옵션을 이름 목록으로 알던 것을 모든 긴 옵션으로 넓혔다(2026-12-17 — 목록 밖 --config-env·--attr-source·
+#     --shallow-file 뒤 서브커맨드가 미탐이었다).
 # 옵션 값 한 낱말의 허용 형태 = 큰따옴표 조각("…")·작은따옴표 조각('…')·맨 글자 조각의 연결
 #   (`user.name="A B"` · `"/a b"` · `'x y'`) 또는 종전 형태(공백 없는 한 덩어리 — 짝 안 맞는 따옴표 포함).
 #   따옴표 조각 안의 공백은 값의 일부다. 따옴표 조각은 한 줄 안에서만 짝짓는다(grep 이 줄 단위).
@@ -37,8 +46,17 @@ git_unfold_lines() {
 }
 git_has_subcommand() {
   # 줄 잇기(\+개행)는 펴고 본다 — `git \⏎ commit` 은 한 명령이다. 명령 이름 앞 `\`(별칭 회피 `\git`)도 인정한다.
-  local _s; git_unfold_lines "$1"; _s=$_GIT_UNFOLDED
-  printf '%s' "$_s" | grep -Eq "(^|[|;&({\`\"'[:space:]])\\\\?([^[:space:]]*/)?git([[:space:]]+(-[cC][[:space:]]*$_GIT_OPTVAL|--(git-dir|work-tree|namespace|super-prefix|exec-path)([[:space:]]+|=)$_GIT_OPTVAL|--[A-Za-z][A-Za-z0-9-]*(=$_GIT_OPTVAL)?|-[A-Za-z]))*[[:space:]]+$2([^[:alnum:]_]|\$)"
+  local _s _n; git_unfold_lines "$1"; _s=$_GIT_UNFOLDED
+  # 값 없는 긴 전역 플래그(허용 목록)는 공백으로 구분된 낱말 그대로일 때 한 글자 플래그 -p 로 바꾼 사본으로 판정한다
+  #   — 낱말 수를 지키므로(지우지 않는다) `-C --bare commit` 류의 값 자리 해석은 그대로다. 목록 밖 긴 옵션은 값을 받을 수도 있다고 본다.
+  #   목록 = git 이 값을 먹지 않는 전역 플래그(조회 = `git <옵션> x version` 이 "is not a git command" 를 내는 옵션). 목록 누락은 과차단일 뿐 미탐이 아니다.
+  #   sed 가 없거나 실패하면(센티널 소실) 원문으로 판정한다 — 과차단 쪽이다. 같은 목록 = 푸시 가드 G-P 의 FLAGS.
+  case $_s in
+    *--no-*|*--paginate*|*--bare*|*--literal-pathspecs*|*--glob-pathspecs*|*--noglob-pathspecs*|*--icase-pathspecs*)
+      _n=$(printf '%sx' "$_s" | LC_ALL=C sed -E -e ':a' -e 's/(^|[[:space:]])--(no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|literal-pathspecs|no-literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs)([[:space:]]|$)/\1-p\3/g' -e 'ta' 2>/dev/null) \
+        && [ "${_n%x}" != "$_n" ] && _s=${_n%x} ;;
+  esac
+  printf '%s' "$_s" | grep -Eq "(^|[|;&({\`\"'[:space:]])\\\\?([^[:space:]]*/)?git([[:space:]]+(-[cC][[:space:]]*$_GIT_OPTVAL|--[A-Za-z][A-Za-z0-9-]*(=($_GIT_OPTVAL)?|[[:space:]]+$_GIT_OPTVAL)?|-[A-Za-z]))*[[:space:]]+$2([^[:alnum:]_]|\$)"
 }
 
 # 따옴표(작은·큰) 안의 문자열을 지운 사본을 표준출력으로 낸다.

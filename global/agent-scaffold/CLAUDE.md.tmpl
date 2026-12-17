@@ -70,8 +70,8 @@
 - **원커맨드 회귀(선택):** Spring Boot 내장서버면 `run-<repo>`·`regress-<repo>` 프로젝트 스킬로(에이전트 포트는 사용자 인스턴스와 분리). 외부 Tomcat WAR 는 사용자 기동 후 스위트만. 전량 회귀는 사용자 요청 시만(커밋 게이트 아님) — 무거운 변경(설정·인증/세션·스키마·공통 모듈) 커밋 땐 제안. `commit-regress-reminder.sh` 는 옵트인 자산.
 - **자가 치유:** 스택트레이스 분석 후 수정, 덧방 금지 → 롤백 후 재해석, 3회 후 사용자 호출.
 - **런타임 E2E·시각검증 = Sonnet 서브에이전트(백그라운드), 기본 Playwright**(claude-in-chrome 차단). 어드민 `{{ADMIN_URL}}`, 프론트 `{{FRONT_URL}}`, 로그인 `{{LOGIN_PATH}}`, 스샷 `docs/verify-shots/`. ([[playwright-default-visual-verify]])
-- **모델 티어:** 설계·진단·코드수정 = 메인 / 리뷰 위임(워크플로·델타형 에이전트) = 세션 모델 상속(자동 하향 없음 — 정본 = 전역) / 판단 끼는 검증(E2E·렌더판독·로그해석) = `sonnet` / 단순반복 = `haiku`. `harness` 는 인라인 기본.
-- **병렬 3축·대형 감사 = Workflow 선제안:** 정본 = 전역(①인라인 → ②Workflow → ③대화형 팀, 한 건 위임 회수는 background `Agent` 이며 `name:` 금지). 대상마다 독립 판단이 필요한 전수조사·다각 리뷰는 Workflow 를 먼저 제안(예상 비용 포함, 승인 후).
+- **모델 티어:** 설계·진단·코드수정 = 메인 / 리뷰 위임(워크플로·델타형 에이전트) = `opus`(실행자 배정 스킬 executor-route 가 설치된 머신은 그 스킬의 해당 행이 정본 · 그보다 낮추는 자동 하향 없음 — 정본 = 전역) / 판단 끼는 검증(E2E·렌더판독·로그해석) = `sonnet` / 단순반복 = `haiku`. `harness` 는 인라인 기본.
+- **병렬 3축·대형 감사 = Workflow 선제안:** 정본 = 전역(①인라인 → ②Workflow → ③대화형 팀, 한 건 위임 회수는 background `Agent`). 대상마다 독립 판단이 필요한 전수조사·다각 리뷰는 Workflow 를 먼저 제안(예상 비용 포함, 승인 후).
 
 ## 🎨 UI / 퍼블
 - 루트 `Design.md` 가 있으면 팀 정본 준수: ①임의 마크업 금지(기존 퍼블 HTML/`_guide` 조합) ②공통영역 = 레이아웃 fragment, 화면은 `.content` 만 ③서버 템플릿에 `_layout.js` include 금지 ④새 스크립트 = 바닐라 JS ⑤숨김은 `th:style` 토글 우선. <<< Design.md/퍼블 산출물이 없으면 조정 >>>

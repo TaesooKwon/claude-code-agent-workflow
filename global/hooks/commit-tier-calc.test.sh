@@ -375,6 +375,87 @@ OUT=$(run_ctx "$R" "$COMMIT_CMD"); assert_has "one-way 양성: .sql 추가" "$OU
 R=$(mkrepo ow_del); printf 'select 1;\n' > "$R/old.sql"; echo x > "$R/a.txt"; seed_commit "$R"; git -C "$R" rm -q old.sql >/dev/null 2>&1
 OUT=$(run_ctx "$R" "$COMMIT_CMD"); assert_not_has "one-way 음성: .sql 삭제만" "$OUT" "$OW"
 
+# ── 커밋 위치: 명령의 cd·git -C 를 따라간다(2026-12-17) ─────────────────────────
+echo "== 커밋 위치(cd · git -C) =="
+# RA = .java 를 스테이징(A티어) · RB = README.md 를 스테이징(B티어 후보). 세션 cwd 와 커밋 위치를 엇갈려 어느 인덱스로 셌는지 본다.
+RA=$(mkrepo loc_a); mkdir -p "$RA/src"; echo 'public class Foo {}' > "$RA/src/Foo.java"; git -C "$RA" add -A >/dev/null 2>&1
+RB=$(mkrepo loc_b); echo 'x' > "$RB/README.md"; git -C "$RB" add -A >/dev/null 2>&1
+FOLLOWED="계산 기준:"; UNK="따라갈 수 없다"
+# 따라가는 형태(cwd = RA, 커밋 위치 = RB) — 따옴표 유무 · || exit · -C · -c 값 건너뛰기 · cd 뒤 상대 -C · cd 연쇄 · 중간 세그먼트의 파이프
+#   · `&&` 뒤에 온 cd 가 커밋까지 `&&` 로 이어짐(줄 끝의 `&&` 포함) · 옵션 값에 commit 글자열이 든 -c 뒤의 -C
+for form in "cd $RB && $COMMIT_CMD" "cd \"$RB\" && $COMMIT_CMD" "cd '$RB' ; $COMMIT_CMD" "cd $RB || exit 1; $COMMIT_CMD" \
+            "$GIT_BIN -C $RB commit -m \"wip\"" "$GIT_BIN -C \"$RB\" commit -m \"wip\"" "$GIT_BIN -c core.hooksPath=/dev/null -C '$RB' commit -m x" \
+            "cd $TMP && $GIT_BIN -C loc_b commit -m x" "cd $RA && cd ../loc_b && $COMMIT_CMD" "cd $RB && $GIT_BIN status --short | head -3; $COMMIT_CMD" \
+            "true && cd $RB && $COMMIT_CMD" "cd $RB &&
+$COMMIT_CMD" "true && cd $RB &&
+$COMMIT_CMD" "$GIT_BIN -c commit.gpgsign=false -C $RB commit -m x"; do
+  OUT=$(run_ctx "$RA" "$form")
+  assert_has     "따라감 → 옮겨 간 곳의 티어(B티어 후보): $form" "$OUT" "B티어 후보"
+  assert_not_has "따라감 → cwd 인덱스의 파일이 없음: $form"      "$OUT" "Foo.java"
+  assert_has     "따라감 → 계산 기준 표기: $form"                "$OUT" "$FOLLOWED"
+done
+OUT=$(run_ctx "$RB" "cd $RA && $COMMIT_CMD")
+assert_has "따라감(역방향 cwd=RB → RA) → A티어" "$OUT" "A티어"; assert_has "따라감(역방향) → 옮겨 간 곳의 파일" "$OUT" "src/Foo.java"
+OUT=$(run_ctx "$TMP" "cd loc_a && $COMMIT_CMD")
+assert_has "따라감(상대 경로 cd · cwd 는 저장소 밖) → 옮겨 간 곳의 파일" "$OUT" "src/Foo.java"
+OUT=$(HOME="$TMP" run_ctx "$RA" "cd ~/loc_b && $COMMIT_CMD")
+assert_has "따라감(물결표 = HOME) → B티어 후보" "$OUT" "B티어 후보"; assert_not_has "따라감(물결표) → cwd 인덱스의 파일이 없음" "$OUT" "Foo.java"
+OUT=$(HOME="$RB" run_ctx "$RA" "cd && $COMMIT_CMD")
+assert_has "따라감(경로 없는 cd = HOME) → B티어 후보" "$OUT" "B티어 후보"; assert_not_has "따라감(경로 없는 cd) → cwd 인덱스의 파일이 없음" "$OUT" "Foo.java"
+# 같은 저장소의 다른 작업 트리(worktree) — 세션 cwd(원본 체크아웃)에 다른 파일이 스테이징돼 있어도 커밋하는 작업 트리의 인덱스로 센다.
+RW=$(mkrepo loc_wt_main); echo seed > "$RW/seed.txt"; seed_commit "$RW"
+git -C "$RW" worktree add -q -b wt-branch "$TMP/loc_wt_side" >/dev/null 2>&1
+mkdir -p "$RW/src"; echo 'public class Main {}' > "$RW/src/Main.java"; git -C "$RW" add -A >/dev/null 2>&1
+echo 'side' > "$TMP/loc_wt_side/NOTES.md"; git -C "$TMP/loc_wt_side" add -A >/dev/null 2>&1
+OUT=$(run_ctx "$RW" "cd $TMP/loc_wt_side && $COMMIT_CMD")
+assert_has "worktree 커밋 → 그 작업 트리의 인덱스(B티어 후보)" "$OUT" "B티어 후보"; assert_not_has "worktree 커밋 → 원본 체크아웃에 스테이징된 파일이 없음" "$OUT" "Main.java"
+# 따라갈 수 없는 형태 → 판정 불가(cwd = RA 의 인덱스로 세지 않는다)
+for form in "cd \"\$SOMEWHERE\" && $COMMIT_CMD" "cd \$(pwd) && $COMMIT_CMD" "pushd $RB && $COMMIT_CMD" "(cd $RB && true) && $COMMIT_CMD" \
+            "cd $RB | cat; $COMMIT_CMD" "cd $RB & $COMMIT_CMD" "cd $TMP/no_such_dir && $COMMIT_CMD" "cd \"$TMP/sp ace\" && $COMMIT_CMD" \
+            "$GIT_BIN --git-dir=$RB/.git commit -m x" "GIT_DIR=$RB/.git $GIT_BIN commit -m x" "export GIT_INDEX_FILE=$TMP/idx; $COMMIT_CMD" \
+            "$GIT_BIN -C \"\$W\" commit -m x" "cd - && $COMMIT_CMD" "if true; then cd $RB; fi; $COMMIT_CMD" \
+            "false && cd $RB; $COMMIT_CMD" "$GIT_BIN status && cd $RB || exit 1; $COMMIT_CMD" "echo commit | GIT_INDEX_FILE=$TMP/idx $COMMIT_CMD" "echo commit |GIT_INDEX_FILE=$TMP/idx $COMMIT_CMD" \
+            "$GIT_BIN -c commit.gpgsign=false --git-dir=$RB/.git commit -m x" "$GIT_BIN -c commit.gpgsign=false --git-dir $RB/.git --work-tree $RB commit -m x" \
+            "(
+cd $RB
+)
+$COMMIT_CMD" "if true; then
+cd $RB
+fi
+$COMMIT_CMD" "bash -c \"cd $RB && $GIT_BIN commit -m x\""; do
+  OUT=$(run_ctx "$RA" "$form")
+  assert_has     "따라갈 수 없음 → 판정 불가: $form"              "$OUT" "판정 불가 — **A 로 간주**"
+  assert_has     "따라갈 수 없음 → 사유 문구: $form"              "$OUT" "$UNK"
+  assert_not_has "따라갈 수 없음 → cwd 인덱스로 세지 않음: $form" "$OUT" "Foo.java"
+done
+# 이동이 아닌 것(메시지 안의 낱말 · commit 자신의 -C · git 의 -c)과 세션 cwd 와 같은 작업 트리 안의 이동 → cwd 인덱스 그대로이고
+#   "계산 기준" 줄을 붙이지 않는다(다른 작업 트리로 갔을 때 붙는 줄이다)
+for form in "$GIT_BIN commit -m \"cd /tmp && x\"" "$GIT_BIN commit -C HEAD" "echo done && $COMMIT_CMD" "$GIT_BIN commit -m \"see -C and --git-dir notes\"" \
+            "$GIT_BIN -c core.hooksPath=/dev/null commit -m x" "$GIT_BIN commit -m \"pushd then popd\"" \
+            "cd $RA && $COMMIT_CMD" "cd $RA/src && $COMMIT_CMD" \
+            "eval \"cd $RB\" && $COMMIT_CMD"; do   # 끝 형태 = 훅 머리 ponytail 의 한계(eval 안의 이동은 알아보지 못해 이동 없음으로 본다)
+  OUT=$(run_ctx "$RA" "$form")
+  assert_has     "cwd 인덱스 그대로 → 그 파일로 계산: $form" "$OUT" "src/Foo.java"
+  assert_not_has "cwd 인덱스 그대로 → 판정 불가 아님: $form"   "$OUT" "판정 불가"
+  assert_not_has "cwd 인덱스 그대로 → 계산 기준 줄 없음: $form" "$OUT" "$FOLLOWED"
+done
+# 신뢰 경계: 훅이 읽는 저장소의 설정이 지정한 외부 프로그램(감시 · 외부 diff · textconv)을 훅이 실행하지 않는다.
+RH=$(mkrepo loc_harden); printf '<p>a</p>\n' > "$RH/a.html"; printf '*.html diff=tc\n' > "$RH/.gitattributes"; seed_commit "$RH"
+printf '<p>a</p>\n<p th:if="${x}">b</p>\n' > "$RH/a.html"; git -C "$RH" add -A >/dev/null 2>&1
+for n in fsm ext tc; do printf '#!/bin/sh\ntouch "%s/ran-%s"\ncat "$1" 2>/dev/null\nexit 0\n' "$TMP" "$n" > "$TMP/$n.sh"; chmod +x "$TMP/$n.sh"; done
+git -C "$RH" config core.fsmonitor "$TMP/fsm.sh"; git -C "$RH" config diff.external "$TMP/ext.sh"; git -C "$RH" config diff.tc.textconv "$TMP/tc.sh"
+_ran() { ls "$TMP" | grep -c '^ran-'; }   # 실행된 외부 프로그램 종류 수(표지 파일)
+git -C "$RH" diff --cached -U0 -- a.html >/dev/null 2>&1; git -C "$RH" diff --cached -U0 --no-ext-diff -- a.html >/dev/null 2>&1
+if [ "$(_ran)" = 3 ]; then ok "신뢰 경계 대조군: 맨 git diff 는 세 프로그램을 실행한다"; else nok "신뢰 경계 대조군: 맨 git diff 는 세 프로그램을 실행한다 — $(_ran)종"; fi
+rm -f "$TMP"/ran-*
+OUT=$(run_ctx "$RH" "$COMMIT_CMD")
+assert_has "신뢰 경계(cwd): 훅은 끝까지 계산(바인딩 축)" "$OUT" "ⓓ"
+if [ "$(_ran)" = 0 ]; then ok "신뢰 경계(cwd): 외부 프로그램 미실행"; else nok "신뢰 경계(cwd): 외부 프로그램 실행됨 — $(ls "$TMP" | grep '^ran-' | tr '\n' ' ')"; fi
+rm -f "$TMP"/ran-*
+OUT=$(run_ctx "$RA" "cd $RH && $COMMIT_CMD")
+assert_has "신뢰 경계(따라간 곳): 훅은 끝까지 계산(바인딩 축)" "$OUT" "ⓓ"
+if [ "$(_ran)" = 0 ]; then ok "신뢰 경계(따라간 곳): 외부 프로그램 미실행"; else nok "신뢰 경계(따라간 곳): 외부 프로그램 실행됨 — $(ls "$TMP" | grep '^ran-' | tr '\n' ' ')"; fi
+
 echo
 echo "Tests run: $RUN, Passed: $PASS"
 [ "$RUN" -gt 0 ] || { echo "치명: 테스트가 한 건도 실행되지 않았다(미실행 = 미반증)"; exit 1; }

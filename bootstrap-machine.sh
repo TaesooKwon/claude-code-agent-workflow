@@ -95,12 +95,17 @@ install_file "$G/rules-rationale/README.md" "$DEST/rules-rationale/README.md"
 #       킷 것으로 바뀔 수 있다 — 조건은 아래 jq).
 #    ③ 킷 등록 보장 — Stop 밖 이벤트마다 템플릿의 훅이 기존 settings 의 같은 이벤트 어디에도 없으면 그 훅을 템플릿의
 #       matcher 그룹째 뒤에 붙인다(그룹 안 이미 등록된 훅은 뺀다). "있음" = 같은 스크립트 파일명(hnames — hook-obs 래퍼
-#       꼴 command 도 감싼 훅 이름으로 센다). 기존 항목·순서·matcher·사용자 고유 훅은 그대로.
+#       꼴 command 도 감싼 훅 이름으로 센다). 기존 항목·순서·matcher·사용자 고유 훅은 그대로(⑤ 의 onFailure 추가 밖).
 #    ④ permissions.deny 가 아예 없을 때만 킷 deny 를 넣는다(이미 있는 deny 는 사용자 큐레이션이라 건드리지 않는다).
+#    ⑤ 실패 시 동작 — Stop 밖 이벤트에서 템플릿 훅 객체에 onFailure 가 있으면, 기존 settings 의 같은 이벤트·같은 파일명(hnames)
+#       훅 객체 중 onFailure 가 없는 것에 템플릿 값을 넣는다. 이미 값이 있으면("continue" 등 사용자가 정한 값) 그대로.
+#    ⑥ permissions.ask — 템플릿 ask 규칙 중 기존 permissions 의 allow·ask·deny 어디에도 없는 규칙을 템플릿 순서로 ask 뒤에 붙인다
+#       (사용자가 같은 규칙을 이미 어느 목록에 뒀으면 그 결정을 둔다). permissions 가 객체가 아니거나 ask 가 배열·null 밖이면 건드리지 않는다.
 #    Claude Code 가 첫 실행 시 settings.json 을 선생성하는 흔한 경로에서도 킷 훅이 등록되게.
 #    기존 파일이 이상 형식(객체가 아님·hooks 가 객체가 아님·이벤트 값이 배열이 아님·그룹이 객체가 아님 등)이면 jq 가
 #    실패하고 기존 파일은 그대로 둔 채 안내만 낸다.
-# ponytail: "있음" 판정은 command 안 '/hooks/<이름>.(sh|py|js|mjs)' 파일명 일치 — 다른 경로의 같은 이름 훅도 있음으로 친다 / 오판이 관측되면 경로까지 비교.
+# ponytail: ③ "있음"·⑤ "같은 훅" 판정은 command 안 '/hooks/<이름>.(sh|py|js|mjs)' 파일명 일치 — 다른 경로의 같은 이름 훅도 같은 훅으로 친다 / 오판이 관측되면 경로까지 비교.
+# ponytail: ⑥ 은 사용자가 allow·deny 로 옮기지 않고 지우기만 한 템플릿 ask 규칙을 다시 넣는다 / 업그레이드 = deny 의 settings-deny-kit-only.txt 같은 의도 차이 등록 파일을 두고 여기서 뺀다.
 SETTINGS_JQ_DEFS='def hnames: (.command // "") as $c
     | ([$c | scan("/hooks/([A-Za-z0-9._-]+\\.(?:sh|py|js|mjs))") | .[0]] - ["hook-obs.sh"]) as $n
     | if ($n | length) > 0 then $n else [$c] end;
@@ -110,7 +115,7 @@ if [ ! -f "$DEST/settings.json" ]; then
 else  # jq 는 상단 얼리 가드로 보장됨
   tmpl="$(mktemp)"; subst < "$G/settings.json.template" > "$tmpl"
   merged="$(mktemp)"
-  # 형식 검사 → ① → ② → ③ → ④. jq 가 실패해도(set -e) 멈추지 않고 아래 검사가 기존 파일을 지킨다.
+  # 형식 검사 → ① → ② → ③ → ④ → ⑤ → ⑥. jq 가 실패해도(set -e) 멈추지 않고 아래 검사가 기존 파일을 지킨다.
   jq -s "$SETTINGS_JQ_DEFS"'
          if length != 2 or (.[0] | type) != "object" or ((.[0].hooks // {}) | type) != "object"
             or any((.[0].hooks // {})[]; type != "array" or any(.[]; type != "object" or ((.hooks // []) | type) != "array"))
@@ -126,14 +131,28 @@ else  # jq 는 상단 얼리 가드로 보장됨
              evnames($x.e) as $have
              | ($x.g | .hooks |= map(select(any(hnames[]; IN($have[])) | not))) as $g
              | if ($g.hooks | length) > 0 then .hooks[$x.e] = ((.hooks[$x.e] // []) + [$g]) else . end)
-         | if (($cur.permissions == null) or ((($cur.permissions | type) == "object") and $cur.permissions.deny == null)) then .permissions = (((.permissions | objects) // {}) + {deny: ($kit.permissions.deny // [])}) else . end' "$DEST/settings.json" "$tmpl" > "$merged" 2>/dev/null || :
+         | if (($cur.permissions == null) or ((($cur.permissions | type) == "object") and $cur.permissions.deny == null)) then .permissions = (((.permissions | objects) // {}) + {deny: ($kit.permissions.deny // [])}) else . end
+         | reduce ($kit.hooks // {} | to_entries[] | select(.key != "Stop") | .key as $e | .value[] | .hooks[]? | select(.onFailure != null) | {e: $e, n: [hnames[]], f: .onFailure}) as $x (.;
+             (.hooks[$x.e][]?.hooks[]? | select(.onFailure == null and any(hnames[]; IN($x.n[])))) |= (.onFailure = $x.f))
+         | if ((.permissions | type) == "object") and ((.permissions.ask | type) as $t | $t == "null" or $t == "array") then
+             [.permissions | (.allow, .ask, .deny) | arrays | .[]] as $have
+             | [($kit.permissions.ask // [])[] | select(IN($have[]) | not)] as $add
+             | if ($add | length) > 0 then .permissions.ask = ((.permissions.ask // []) + $add) else . end
+           else . end' "$DEST/settings.json" "$tmpl" > "$merged" 2>/dev/null || :
   if [ -s "$merged" ] && jq -e . "$merged" >/dev/null 2>&1; then
-    # ③ 으로 새로 들어갈 등록(이벤트:파일명) — 안내용
+    # 안내용 — ③ 으로 새로 들어갈 등록(이벤트:파일명) · ⑤ 로 onFailure 가 붙는 기존 등록(이벤트:파일명) · ⑥ 으로 들어갈 ask 규칙.
+    #   ⑤ 의 대조는 자리(이벤트·그룹·훅 순번) 기준 — 병합은 Stop 밖 이벤트에서 기존 그룹·훅의 자리를 옮기지 않고 새 그룹을 뒤에만 붙인다.
     adds="$(jq -rs "$SETTINGS_JQ_DEFS"' .[0] as $c | .[1] as $m
             | [$m.hooks | keys[] | select(. != "Stop") as $e | ($m | evnames($e)) - ($c | evnames($e)) | .[] | select(test("\\.(sh|py|js|mjs)$")) | "\($e):\(.)"]
             | join(" ")' "$DEST/settings.json" "$merged" 2>/dev/null || :)"
-    what="hooks.Stop 을 킷 것으로 교체(라이브에만 있는 Stop 원소는 사라진다)·킷 훅 등록 추가[${adds:-없음}]·destructive-cmd-ask 등록 보장·deny 없으면 킷 deny 주입·그 밖 설정 보존"
-    if cmp -s "$merged" "$DEST/settings.json"; then echo "  = 동일  settings.json (hooks.Stop·킷 훅 등록·destructive-cmd-ask·deny 이미 정합)"
+    ofs="$(jq -rs "$SETTINGS_JQ_DEFS"' .[0] as $c | .[1] as $m
+            | [($c.hooks // {}) | to_entries[] | select(.key != "Stop") | .key as $e | .value | to_entries[] | .key as $g
+               | (.value.hooks // []) | to_entries[] | select(.value.onFailure == null and $m.hooks[$e][$g].hooks[.key].onFailure != null)
+               | "\($e):\(.value | [hnames[]] | unique | join(","))"]
+            | unique | join(" ")' "$DEST/settings.json" "$merged" 2>/dev/null || :)"
+    asks="$(jq -rs '[.[1].permissions | objects | .ask | arrays | .[]] - [.[0].permissions | objects | .ask | arrays | .[]] | join(" · ")' "$DEST/settings.json" "$merged" 2>/dev/null || :)"
+    what="hooks.Stop 을 킷 것으로 교체(라이브에만 있는 Stop 원소는 사라진다)·킷 훅 등록 추가[${adds:-없음}]·기존 등록 onFailure 추가[${ofs:-없음}]·destructive-cmd-ask 등록 보장·deny 없으면 킷 deny 주입·ask 규칙 추가[${asks:-없음}]·그 밖 설정 보존"
+    if cmp -s "$merged" "$DEST/settings.json"; then echo "  = 동일  settings.json (hooks.Stop·킷 훅 등록·onFailure·destructive-cmd-ask·deny·ask 이미 정합)"
     elif [ "$DRY" = 1 ]; then echo "  [dry] settings.json 갱신 예정 — $what (백업 .bak-<시각>)"
     else cp "$DEST/settings.json" "$DEST/settings.json.bak-$stamp"; mv "$merged" "$DEST/settings.json"
          echo "  ✓ 갱신  settings.json — $what (백업 .bak-$stamp)"; fi

@@ -7,12 +7,15 @@ one(){ [ "$(printf '%s' "$1" | jq -s length 2>/dev/null)" = 1 ]; }   # 출력 = 
 okw(){ o=$(run Bash "$1" "$2"); if [ -z "$o" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(통과 기대, cwd=$2): $1"; fi; }
 ask(){ o=$(run Bash "$1"); if printf '%s' "$o" | grep -q '"permissionDecision": *"ask"' && one "$o"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(ask 기대): $1"; fi; }
 ok(){ o=$(run Bash "$1"); if [ -z "$o" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(통과 기대): $1"; fi; }
+den(){ o=$(run Bash "$1" "${2:-}"); if printf '%s' "$o" | grep -q '"permissionDecision": *"deny"' && one "$o"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(거부 기대${2:+, cwd=$2}): $1"; fi; }   # 거부 = 예외를 받지 못한 임시 삭제
 ask 'git checkout -- src/A.java'; ask 'git checkout .'; ask 'git checkout -f main'
 ask 'git restore .'; ask 'git restore --worktree a'; ask 'git restore --source=HEAD~1 a'; ask 'git restore :/'
 ask 'git switch -f dev'; ask 'git switch --discard-changes dev'
 ask 'git stash'; ask 'git stash push -m x'; ask 'git stash drop'; ask 'git stash clear'; ask 'git stash -u'
 ask 'cd /repo && git stash drop'; ask 'echo hi; git checkout -- .'; ask 'FOO=1 git restore .'
 ask 'rm -r src/old'; ask 'rm -R build'; ask 'rm --recursive x'
+ask 'rm --rec x'; ask 'rm --r x'; ask 'rm --recursiv --force x'; ask 'sudo rm --rec build'   # 긴 옵션 축약 — 접두 일치로 잡는다
+ok 'rm --force a.txt'; ok 'rm -- a.txt'; ok 'rm -- --rec'
 ok 'git status'; ok 'git checkout main'; ok 'git checkout -b feat'; ok 'git restore --staged a'
 ok 'git stash list'; ok 'git stash show'; ok 'git switch dev'; ok 'git log --oneline'
 ok 'rm a.txt'; ok 'rm -r /tmp/x'; ok 'rm -r /private/tmp/claude-501/s/x'; ok 'echo "git checkout -- ."'
@@ -20,7 +23,7 @@ ok 'grep -n rm file'; ok 'ls'
 # 임시 예외는 절대 경로 대상에만 — 세션 폴더가 임시여도 상대 경로 대상은 묻는다(앞 세그먼트의 cd 가 기준을 바꿨을 수 있다).
 askw(){ o=$(run Bash "$1" "$2"); if printf '%s' "$o" | grep -q '"permissionDecision": *"ask"' && one "$o"; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL(ask 기대, cwd=$2): $1"; fi; }
 askw 'rm -r x' /tmp; askw 'rm -r ../s/x' /private/tmp/claude-501/a; askw 'cd /repo && rm -rf build' /tmp/w; askw 'find sub -delete' /tmp/w
-okw 'rm -r /tmp/x' /tmp; okw 'cd /repo && rm -rf /tmp/w/build' /tmp/w
+okw 'rm -r /tmp/x' /tmp; den 'cd /repo && rm -rf /tmp/w/build' /tmp/w
 # 2026-11-05 사냥 probe 회귀 + 수리 범위(줄바꿈 분할·ValueError ask·rm basename·글롭 대상·restore·reset·전역옵션·래퍼)
 ask $'echo "don\'t"\nrm -r app-core'; ask $'cd /tmp\ngit checkout -- .'; ask '/bin/rm -r app-core'; ask '\rm -r app-core'
 ask 'git restore app-core/src/'; ask 'git restore -W a'; ask 'git restore --staged --worktree a'
@@ -86,16 +89,22 @@ ask 'git checkout HEAD src/main/App.java'; ask 'git checkout main -p src/a'; ask
 ok 'git rm -r src/old'; ok 'git rm -r --cached build'; ok 'git -C /repo rm -rq x'; ok 'G=git; $G rm -rqf --cached .'
 ok 'git stash pop'; ok 'git stash apply stash@{1}'; ok 'git stash show -p'; ok 'git stash branch tmp'
 ok 'git checkout -b x'; ok 'git checkout -b x origin/x'; ok 'git checkout main'; ok 'git checkout --track origin/feat'; ok 'git checkout --detach HEAD~1'
-ok "printf '%s\n' rm -rf x"; ok 'for f in a.md b.md; do cat $f; done'; ok 'bash -c "ls -la"'; ok 'bash -c "rm -r /tmp/x"'
-ok 'xargs rm -f < list.txt'; ok 'timeout 60 rm -rf /tmp/x'; ok 'git -c clean.requireForce=false clean -n'; ok 'git -c core.x=y clean -d'
-ok 'git worktree remove --force ../wt'   # 한계 고정(헤더 ponytail) — 이 형태를 잡게 바꾸면 이 줄도 바꾼다
+ok "printf '%s\n' rm -rf x"; ok 'for f in a.md b.md; do cat $f; done'; ok 'bash -c "ls -la"'; den 'bash -c "rm -r /tmp/x"'
+ok 'xargs rm -f < list.txt'; den 'timeout 60 rm -rf /tmp/x'; ok 'git -c clean.requireForce=false clean -n'; ok 'git -c core.x=y clean -d'
+# git worktree remove 강제 — 커밋 안 한 변경이 있는 작업 트리를 폴더째 지운다 / 강제 없는 remove·prune·list·add 는 통과
+ask 'git worktree remove --force ../wt'; ask 'git worktree remove -f ../wt'; ask 'git worktree remove ../wt -f'; ask 'git worktree remove --forc ../wt'
+ask 'git -C /repo worktree remove --force ../wt'; ask 'cd /repo && git worktree remove -f ../wt'; ask 'for w in a b; do git worktree remove -f $w; done'
+ask 'git --config-env x.y=HOME reset --hard'; ask 'git --config-env x.y=HOME worktree remove -f ../wt'; ask 'git --attr-source HEAD clean -fd'; ask 'git --shallow-file /dev/null checkout -- .'   # 값을 받는 전역옵션 뒤의 서브커맨드
+ok 'git --config-env x.y=HOME status'
+ok 'git worktree remove ../wt'; ok 'git worktree prune'; ok 'git worktree list'; ok 'git worktree add --force ../wt main'; ok 'git worktree remove -- -f'
+case "$(run Bash 'git worktree remove --force ../wt' | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" in *"git worktree remove --force ../wt"*"폴더째"*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: git worktree remove 사유 문구(작업 트리 전용 안내 기대)";; esac
 # A리뷰 수리(2026-11-20) — G-D4 위치 인자에서 리다이렉트 낱말·대상 제외 · find -exec 바로 뒤 rm 은 find 분기(임시 폴더 면제)에 맡김 · -exec 뒤 래퍼 벗기기
 ok 'git checkout main 2>&1 | tail -2'; ok 'git checkout main > /dev/null'; ok 'git checkout feat 2>/dev/null'; ok 'git checkout -q main 2>&1'
 ask 'git checkout HEAD src/a.java 2>/dev/null'; ask 'git stash 2>/dev/null'
 ok 'find /tmp/w -exec rm -rf {} +'; ok 'find /tmp/w -execdir rm -r {} \;'; ok 'find /tmp/w -exec rm -rf {} \;'
-ask 'find /tmp/w -exec rm -rf src \;'; ask 'find /tmp/w -exec rm -rf {} src +'; ask 'find /tmp/w -exec rm -rf'   # rm 에 {} 밖 대상·종결자 없음 = G-D1 재판정
-ask 'find /tmp/w -exec sudo rm -rf {} +'
-ask 'find . -exec sudo rm {} +'; ask 'find src -exec env X=1 rm {} \;'; ok 'find /tmp/w -exec sudo rm {} +'
+den 'find /tmp/w -exec rm -rf src \;'; den 'find /tmp/w -exec rm -rf {} src +'; den 'find /tmp/w -exec rm -rf'   # rm 에 {} 밖 대상·종결자 없음 = G-D1 재판정
+den 'find /tmp/w -exec sudo rm -rf {} +'
+ask 'find . -exec sudo rm {} +'; ask 'find src -exec env X=1 rm {} \;'; den 'find /tmp/w -exec sudo rm {} +'
 # HOME 이 임시 디렉터리 아래여도 ~ 로 시작하는 대상은 임시 예외를 받지 않는다 · 리터럴 임시 경로는 그대로 통과.
 # TH 는 TD(mktemp) 아래 경로 — 훅은 ~ 전개만 보므로 디렉터리를 만들지 않는다.
 TH="$TD/home"
@@ -108,6 +117,28 @@ SL="$TD/sl"; mkdir -p "$SL/real" && ln -s /usr "$SL/out" && ln -s "$SL/real" "$S
 ask "rm -rf $SL/out/"; ask "rm -rf $SL/out/share"; ask "rm -r $SL/real $SL/out/share"; ask "find $SL/out/ -delete"; ask "find $SL/out/share -name x -exec rm {} +"
 ask "rm -rf $SL/out"
 ok "rm -rf $SL/real/sub"; ok "rm -rf $SL/in/sub"; ok "find $SL/real -delete"; ok "find $SL/in/ -name x -delete"
+# 임시 예외는 "이 호출에서 가장 먼저 실행되는 단순 삭제"에만 준다 — 그 밖의 임시 삭제는 거부하고 단독 재실행을 안내한다.
+#   같은 명령의 앞부분이 만든 링크는 판정 시점에 없어 대상이 임시로 보이지만, 실행 시점에는 링크를 따라 임시 밖을 지운다.
+den "ln -s /usr $SL/late; rm -rf $SL/late/"; den "cd /repo && rm -rf $SL/real/sub"; den "set -e; rm -rf $SL/real/sub"; den "true && find $SL/real -delete"
+den "function f { rm -rf $SL/late/; }; ln -s /usr $SL/late; f"; den "while rm -rf $SL/late/; do ln -s /usr $SL/late; done"; den "if true; then rm -rf $SL/real/sub; fi"
+den "X=\"\$(ln -s /usr $SL/late)\" rm -rf $SL/late/"; den "env X=\"\$(ln -s /usr $SL/late)\" rm -rf $SL/late/"                      # 대입 접두의 명령 치환은 삭제보다 먼저 실행된다
+den "rm -rf $SL/late/ -v\$(ln -s /usr $SL/late)"; den "find $SL/late/ -delete -name x\$(ln -s /usr $SL/late)"; den "rm -rf $SL/real/sub -v\$X"   # 따옴표 없는 치환·변수가 옵션 낱말에 붙은 꼴 — 낱말에 달러가 있으면 예외 없음
+den "bash -c \"rm -r $SL/real/sub\""; den "timeout 60 rm -rf $SL/real/sub"; den "sudo -u root rm -rf $SL/real/sub"; den "{ rm -rf $SL/real/sub; }"
+den "find $SL -maxdepth 0 -exec sh -c 'ln -s /usr $SL/late' \\; -exec sh -c 'rm -rf $SL/late/' \\;"                          # 한 세그먼트 안의 앞쪽 -exec 가 먼저 실행된다
+den "trap 'rm -rf $SL/late/' EXIT; ln -s /usr $SL/late"; den "trap 'rm -rf $SL/real/sub' EXIT"                                 # trap 본문은 나중에 실행된다
+den "$(printf 'ln -s /usr %s/late; echo $'"'"'it\\'"'"'s'"'"'\nrm -rf %s/late/' "$SL" "$SL")"                                   # 한 번에 파싱되지 않는 명령(줄 단위 재판정)은 예외 없음
+den "git stash; ln -s /usr $SL/late; rm -rf $SL/late/"; den "rm -rf $SL/real/sub; rm -rf $SL/in/sub"                              # 다른 확인 대상이 앞에 있어도 거부가 먼저 · 둘째 삭제는 첫째가 아님
+ask "rm -rf $SL/late/ \`ln -s /usr $SL/late\`"; den "rm -rf $SL/real/sub; rm -rf src"                                           # 대상에 치환이 있으면 임시로 보지 않는다 · 임시 밖 삭제는 그대로 ask
+den "rm -rf $SL/late/ | ln -s /usr $SL/late"; den "rm -rf $SL/late/ & ln -s /usr $SL/late"; den "rm -rf $SL/real/sub && mkdir -p $SL/real/sub"   # 파이프·백그라운드로 이으면 동시에 돈다 — 명령이 삭제 하나뿐일 때만 예외
+den "find $SL/real -name s -exec mv $SL/real $SL/old \\; -exec rm -rf {} +"; den "find $SL/real -exec env -u rm touch $SL/z \\; -delete"; den "find $SL/real -exec $SL/rm {} \\;"; den "find $SL/real -exec rm -rf $SL/in {} \\;"   # 삭제 아닌 -exec 가 먼저 경로를 바꿀 수 있다 · -exec 삭제는 맨 rm/unlink + {} 만 인정
+den "find $SL/real -delete 2>/dev/null"; den "rm -rf $SL/real/sub -v<<<x"; den "find $SL/late/ -delete -o -name x<(ln -s /usr $SL/late)"   # 리다이렉트·here-string·프로세스 치환이 붙으면 예외 없음
+den "$(printf 'find %s/late/ -delete <<HD\n`ln -s /usr %s/late`\nHD' "$SL" "$SL")"   # 따옴표 없는 히어독 본문은 삭제보다 먼저 펼쳐진다
+ok "sudo rm -rf $SL/real/sub"; ok "env X=1 rm -rf $SL/real/sub"; ok "rm -rf $SL/real/sub &"; ok "$(printf '# 정리\nrm -rf %s/real/sub' "$SL")"
+ok "trap 'echo bye' EXIT"; ok "trap - EXIT"; ok "trap 'rm -rf /Users/someone/proj' EXIT"   # 끝 케이스 = 한계 고정(머리 주석 ponytail — trap 본문의 임시 밖 삭제는 미탐)
+case "$(run Bash "cd /repo && rm -rf $SL/real/sub" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" in *"rm -r $SL/real/sub"*"단독 명령으로"*"2>/dev/null"*|*"2>/dev/null"*"단독 명령으로"*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: 거부 사유 문구(단독 재실행 안내 기대)";; esac
+# 거부 안내 왕복 — 앞부분을 실제로 실행한 뒤 삭제만 단독으로 다시 넣으면: 진짜 임시 폴더는 통과, 앞부분이 만든 링크(임시 밖)는 ask.
+den "mkdir -p $SL/rt/dir && rm -rf $SL/rt/dir"; mkdir -p "$SL/rt/dir"; ok "rm -rf $SL/rt/dir"
+den "ln -s /usr $SL/rt/lnk; rm -rf $SL/rt/lnk/"; ln -s /usr "$SL/rt/lnk"; ask "rm -rf $SL/rt/lnk/"
 # 관문 실패 주입 — 관문 예외 = 판정 불가 ask, 판정기 비정상 종료 = ask, HEAD 판정의 hit 는 관문 예외로 지워지지 않는다
 sed 's/^def gate_seg(a, depth):$/&\n    raise RuntimeError("inj")/' "$H" > "$TD/g.sh"
 sed 's/^import os, re, shlex$/&\nraise SystemExit(3)/' "$H" > "$TD/x.sh"
@@ -118,15 +149,15 @@ else
   case "$(inj "$TD/g.sh" 'rm -rf src')" in *"rm -r src"*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: 관문 예외가 HEAD hit 를 지웠다";; esac
   case "$(inj "$TD/x.sh" 'ls git')" in *"판정기 비정상 종료"*) pass=$((pass+1));; *) fail=$((fail+1)); echo "FAIL: 판정기 rc≠0 → ask 기대";; esac
 fi
-# HEAD 판과 차등 비교 — HEAD 가 ask 한 Bash 입력은 이 판도 ask(약화 0). 위에서 돈 입력 전부를 같은 cwd 로 다시 돌린다.
+# HEAD 판과 차등 비교 — HEAD 가 ask 한 Bash 입력은 이 판도 ask 또는 거부(약화 0). 위에서 돈 입력 전부를 같은 cwd 로 다시 돌린다.
 _root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null)
 if [ -n "$_root" ] && git -C "$_root" show "${BASE_REF:-HEAD}:global/hooks/destructive-cmd-ask.sh" > "$TD/head.sh" 2>/dev/null; then
   weak=0; n=0
   while IFS= read -r -d '' w && IFS= read -r -d '' c; do
     n=$((n+1)); jj=$(jq -n --arg c "$c" --arg w "$w" '{tool_name:"Bash",tool_input:{command:$c},cwd:$w}')
-    if printf '%s' "$jj" | bash "$TD/head.sh" | grep -q '"ask"' && ! printf '%s' "$jj" | bash "$H" | grep -q '"ask"'; then weak=$((weak+1)); echo "  약화: $c"; fi
+    if printf '%s' "$jj" | bash "$TD/head.sh" | grep -q '"ask"' && ! printf '%s' "$jj" | bash "$H" | grep -qE '"(ask|deny)"'; then weak=$((weak+1)); echo "  약화: $c"; fi
   done < "$TD/cases"
-  if [ $n -gt 0 ] && [ $weak -eq 0 ]; then pass=$((pass+1)); echo "ok HEAD ask ⊆ 이 판 ask (${n}건 대조)"; else fail=$((fail+1)); echo "FAIL: HEAD ask ⊆ 이 판 ask — 약화 ${weak} / 대조 ${n}건"; fi
+  if [ $n -gt 0 ] && [ $weak -eq 0 ]; then pass=$((pass+1)); echo "ok HEAD ask ⊆ 이 판 ask·거부 (${n}건 대조)"; else fail=$((fail+1)); echo "FAIL: HEAD ask ⊆ 이 판 ask·거부 — 약화 ${weak} / 대조 ${n}건"; fi
 else echo "(차등 비교 건너뜀 — 킷 git 작업 트리 밖이거나 ${BASE_REF:-HEAD} 에 파일 없음)"; fi
 rm -rf "$TD"
 # MCP 운영 DB 규칙 — 소문자화 후 개발 DB 접미사(-dev-db__·-devserver-db__)를 지우고도 mcp__*-db__* 면 ask. 픽스처는 example-* 만(실명 반출 금지).
@@ -166,7 +197,35 @@ rm -rf "$NB"
 NG=$(mktemp -d); for b in bash cat sed tr; do ln -s "$(command -v $b)" "$NG/$b"; done
 ng(){ printf '%s' "$1" | /usr/bin/env PATH="$NG" "$NG/bash" "$H" 2>/dev/null; }   # grep 부재 메시지(stderr)는 판정과 무관
 chk nogrep-rm-ask      ask  "$(ng "$(env_in Bash '{"command":"rm -rf src"}')")"
+#   tool_name 후보를 뽑는 grep 이 없어도 운영 DB MCP 는 ask(셸 내장으로 후보를 뽑는다) · 개발 DB·평범한 Bash 는 통과
+chk nogrep-db-ask       ask  "$(ng "$(env_in mcp__example-real-db__q '{"sql":"select 1"}')")"
+chk nogrep-db-upper-ask ask  "$(ng "$(env_in MCP__Example-Prod-DB__q '{"sql":"select 1"}')")"
+chk nogrep-devdb-pass   pass "$(ng "$(env_in mcp__example-dev-db__q '{"sql":"select 1"}')")"
+chk nogrep-ls-pass      pass "$(ng "$(env_in Bash '{"command":"ls -la"}')")"
 rm -rf "$NG"
+# tr 도 없는 PATH(jq·python3 없음) — 운영 DB 판정이 소문자화·이름 정리를 셸만으로 한다.
+NT=$(mktemp -d); for b in bash cat grep sed; do ln -s "$(command -v $b)" "$NT/$b"; done
+nt(){ printf '%s' "$1" | /usr/bin/env PATH="$NT" "$NT/bash" "$H" 2>/dev/null; }
+chk notr-db-ask         ask  "$(nt "$(env_in mcp__example-real-db__q '{"sql":"select 1"}')")"
+chk notr-db-upper-ask   ask  "$(nt "$(env_in MCP__Example-Prod-DB__q '{"sql":"select 1"}')")"
+chk notr-devdb-pass     pass "$(nt "$(env_in mcp__Example-DEV-DB__q '{"sql":"select 1"}')")"
+rm -rf "$NT"
+# jq 는 있고 tr 이 없는 PATH — 이름으로 판정하는 길도 tr 에 기대지 않는다.
+NJ=$(mktemp -d); for b in bash cat jq; do ln -s "$(command -v $b)" "$NJ/$b"; done
+nq(){ printf '%s' "$1" | /usr/bin/env PATH="$NJ" "$NJ/bash" "$H" 2>/dev/null; }
+chk jq-notr-db-ask      ask  "$(nq "$(env_in mcp__example-real-db__q '{"sql":"select 1"}')")"
+rm -rf "$NJ"
+# bash 만 있는 PATH(cat·grep·sed·tr·jq 없음) — 입력 읽기·후보 추출·판정을 셸 내장만으로 한다.
+#   Bash 호출은 후보가 Bash 로 읽혀 선필터로 가고, 명령 본문에 운영 DB 이름 꼴 낱말이 있어도 이름이 Bash 면 운영 DB 로 보지 않는다.
+NO=$(mktemp -d); ln -s "$(command -v bash)" "$NO/bash"
+no(){ printf '%s' "$1" | /usr/bin/env PATH="$NO" "$NO/bash" "$H" 2>/dev/null; }
+chk nobin-db-ask           ask  "$(no "$(env_in mcp__example-real-db__q '{"sql":"select 1"}')")"
+chk nobin-devdb-upper-pass pass "$(no "$(env_in mcp__Example-DevServer-DB__q '{"sql":"select 1"}')")"
+chk nobin-rm-ask           ask  "$(no "$(env_in Bash '{"command":"rm -rf src"}')")"
+chk nobin-ls-pass          pass "$(no "$(env_in Bash '{"command":"ls -la"}')")"
+chk nobin-mcpword-pass     pass "$(no "$(env_in Bash '{"command":"grep -rn mcp__example-prod-db__ docs"}')")"
+chk nobin-nullname-ask     ask  "$(no '{"session_id":"s1","permission_mode":"auto","tool_name": null,"tool_input":{"command":"rm -r x"}}')"
+rm -rf "$NO"
 # python3 부재(jq 는 있음) — Bash 선필터에 걸리면 판정 불가 = ask, 걸리지 않거나 Bash 가 아니면 통과.
 NP=$(mktemp -d); for b in bash cat grep sed tr jq; do ln -s "$(command -v $b)" "$NP/$b"; done
 np(){ printf '%s' "$1" | /usr/bin/env PATH="$NP" "$NP/bash" "$H"; }
@@ -174,4 +233,11 @@ chk nopy-bash-ask      ask  "$(np "$(env_in Bash '{"command":"rm -r app-core"}')
 chk nopy-ls-pass       pass "$(np "$(env_in Bash '{"command":"ls -la"}')")"
 chk nopy-devdb-pass    pass "$(np "$(env_in mcp__example-dev-db__q '{"sql":"select rm"}')")"
 rm -rf "$NP"
+# awk 부재(jq·python3 는 있음) — 히어독 걷기가 실패해 판정 대상이 비는 대신 판정 불가 = ask. python3 는 실행 파일을 직접 부르는 래퍼로 둔다.
+NA=$(mktemp -d); for b in bash cat grep sed tr jq; do ln -s "$(command -v $b)" "$NA/$b"; done
+printf '#!/bin/sh\nexec %s "$@"\n' "$(command -v python3)" > "$NA/python3"; chmod +x "$NA/python3"
+na(){ printf '%s' "$1" | /usr/bin/env PATH="$NA" "$NA/bash" "$H" 2>/dev/null; }
+chk noawk-rm-ask       ask  "$(na "$(env_in Bash '{"command":"rm -rf src"}')")"
+chk noawk-ls-pass      pass "$(na "$(env_in Bash '{"command":"ls -la"}')")"
+rm -rf "$NA"
 echo "Tests run: $((pass+fail)), pass=$pass fail=$fail"; [ $fail -eq 0 ]

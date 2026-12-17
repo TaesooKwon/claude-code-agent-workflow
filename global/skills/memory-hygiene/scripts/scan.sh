@@ -105,9 +105,10 @@ for f in "$MEM"/*.md; do
   body=$(mem_body "$f")
   printf '%s' "$body" | grep -qE -- "$ABS" || continue                     # A
   slug=${bn%.md}; inrules=0
+  slug_re=$(printf '%s' "$slug" | sed 's/[][(){}.*+?^$|\]/\\&/g')              # 슬러그는 글자 그대로 찾는다(정규식 특수문자 이스케이프)
   while IFS= read -r rf; do
     [ -n "$rf" ] || continue
-    grep -qE -- "(^|[^A-Za-z0-9_-])${slug}([^A-Za-z0-9_-]|\$)" "$rf" 2>/dev/null && { inrules=1; break; }   # 이름 전체가 맞을 때만(다른 이름의 일부는 제외)
+    grep -qE -- "(^|[^A-Za-z0-9_-])${slug_re}([^A-Za-z0-9_-]|\$)" "$rf" 2>/dev/null && { inrules=1; break; }   # 이름 전체가 맞을 때만(다른 이름의 일부는 제외)
   done <<EOF_RULES
 $rule_files
 EOF_RULES

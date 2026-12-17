@@ -56,9 +56,17 @@ fi
 # 판정 본문(_GIT_OPTVAL 정의 줄 + git_unfold_lines + git_has_subcommand)을 옮긴 것이다. 전역 층에는 공유 lib 디렉터리가 없어 여기 인라인으로 둔다
 #   (레포 밖에서도 단독 동작해야 한다). 동기화 = 그 파일과 diff
 # ponytail: 인라인 사본이라 lib 를 고치면 여기도 함께 고쳐야 한다 / 업그레이드 = 전역 층에서 source 할 공용 lib.
-# git 과 서브커맨드 사이에 전역옵션(-C /x · -c k=v · --git-dir=/x · --work-tree /x · 단일 플래그)이
+# git 과 서브커맨드 사이에 전역옵션(-C /x · -c k=v · 단일 플래그 · 긴 옵션 --x · --x=v(빈 값 포함) · --x v)이
 # 0개 이상 끼어도 매칭하고, 선행 문맥은 줄머리·구분자(| ; &)·괄호·따옴표·경로 접두(/usr/bin/git)를 인정한다.
+# 값 없는 전역 플래그 허용 목록(git_has_subcommand 안 · G-P 의 FLAGS 와 같은 이름)은 플래그로 읽고, 그 밖의 긴 옵션은
+#   이름으로 값 유무를 가리지 않는다(기본값 = 다음 낱말을 값으로 받을 수도 있다) — 어느 한 해석으로든
+#   push 가 서브커맨드 자리에 오면 매칭한다(`git --config-env k=v push` · `git --attr-source HEAD push` 류).
 # 서브커맨드는 독립 토큰이어야 하므로 `git log --grep=push` 류는 비매칭이다.
+# ponytail: 허용 목록 밖의 값 없는 긴 옵션 뒤 진짜 서브커맨드를 값으로도 읽어, 그 뒤 낱말이 push 면 푸시로 본다(과차단
+#   — 예 `git --future-opt stash push -m x`) / 업그레이드 = git 이 새 값 없는 전역 플래그를 들이면 두 목록
+#   (git_has_subcommand 의 허용 목록 · G-P 의 FLAGS)에, 새 값 받는 전역옵션을 들이면 G-P 의 VALS 에 더한다.
+# ponytail: 공백 든 명령 치환 값(`git -C $(git rev-parse --show-toplevel) push`)은 _GIT_OPTVAL 이 한 값으로 읽지 못해
+#   미탐이다 / 업그레이드 = _GIT_OPTVAL 에 `$(…)` 조각을 더한다.
 _GIT_OPTVAL="((\"[^\"]*\"|'[^']*'|[^[:space:]\"'])+|[^[:space:]]+)"
 git_unfold_lines() {
   # 줄 잇기(\+LF)를 공백 1칸으로 편다(그 밖 바이트 불변) → 결과 = 전역 _GIT_UNFOLDED. 종전 ${s//$'\\\n'/ } 와 같은 결과다.
@@ -74,8 +82,17 @@ git_unfold_lines() {
 }
 git_has_subcommand() {
   # 줄 잇기(\+개행)는 펴고 본다 — `git \⏎ commit` 은 한 명령이다. 명령 이름 앞 `\`(별칭 회피 `\git`)도 인정한다.
-  local _s; git_unfold_lines "$1"; _s=$_GIT_UNFOLDED
-  printf '%s' "$_s" | grep -Eq "(^|[|;&({\`\"'[:space:]])\\\\?([^[:space:]]*/)?git([[:space:]]+(-[cC][[:space:]]*$_GIT_OPTVAL|--(git-dir|work-tree|namespace|super-prefix|exec-path)([[:space:]]+|=)$_GIT_OPTVAL|--[A-Za-z][A-Za-z0-9-]*(=$_GIT_OPTVAL)?|-[A-Za-z]))*[[:space:]]+$2([^[:alnum:]_]|\$)"
+  local _s _n; git_unfold_lines "$1"; _s=$_GIT_UNFOLDED
+  # 값 없는 긴 전역 플래그(허용 목록)는 공백으로 구분된 낱말 그대로일 때 한 글자 플래그 -p 로 바꾼 사본으로 판정한다
+  #   — 낱말 수를 지키므로(지우지 않는다) `-C --bare commit` 류의 값 자리 해석은 그대로다. 목록 밖 긴 옵션은 값을 받을 수도 있다고 본다.
+  #   목록 = git 이 값을 먹지 않는 전역 플래그(조회 = `git <옵션> x version` 이 "is not a git command" 를 내는 옵션). 목록 누락은 과차단일 뿐 미탐이 아니다.
+  #   sed 가 없거나 실패하면(센티널 소실) 원문으로 판정한다 — 과차단 쪽이다. 같은 목록 = 푸시 가드 G-P 의 FLAGS.
+  case $_s in
+    *--no-*|*--paginate*|*--bare*|*--literal-pathspecs*|*--glob-pathspecs*|*--noglob-pathspecs*|*--icase-pathspecs*)
+      _n=$(printf '%sx' "$_s" | LC_ALL=C sed -E -e ':a' -e 's/(^|[[:space:]])--(no-pager|paginate|bare|no-replace-objects|no-lazy-fetch|no-optional-locks|no-advice|literal-pathspecs|no-literal-pathspecs|glob-pathspecs|noglob-pathspecs|icase-pathspecs)([[:space:]]|$)/\1-p\3/g' -e 'ta' 2>/dev/null) \
+        && [ "${_n%x}" != "$_n" ] && _s=${_n%x} ;;
+  esac
+  printf '%s' "$_s" | grep -Eq "(^|[|;&({\`\"'[:space:]])\\\\?([^[:space:]]*/)?git([[:space:]]+(-[cC][[:space:]]*$_GIT_OPTVAL|--[A-Za-z][A-Za-z0-9-]*(=($_GIT_OPTVAL)?|[[:space:]]+$_GIT_OPTVAL)?|-[A-Za-z]))*[[:space:]]+$2([^[:alnum:]_]|\$)"
 }
 
 # 따옴표 안 문자열 제거 — 프로젝트 lib/git-cmd.sh 의 git_strip_quoted 와 동일 계약(전역층엔 lib 가 없어 인라인).
@@ -254,10 +271,12 @@ git_strip_heredoc() {
 
 git_has_subcommand "$(git_strip_quoted "$(git_strip_heredoc "$cmd")")" push || exit 0
 
-# 명시적 우회 — 셸 변수 대입 형태로만. 강제 푸시(-f 묶음·--force*·축약 --for…·+refspec)는 ALLOW_GIT_FORCE_PUSH=1 까지 요구한다
+# 명시적 우회 — 셸 변수 대입 형태로만. 강제 푸시(-f 묶음·--force 로 시작하는 옵션·그 축약 --for·--forc·+refspec)는 ALLOW_GIT_FORCE_PUSH=1 까지 요구한다
 # (일반 푸시 허락이 원격 이력 덮어쓰기까지 여는 것을 막는다).
-# ponytail: 강제 판정은 따옴표·히어독을 걷은 명령 전체 텍스트 — 같은 명령의 다른 세그먼트 -f(rm -f·tail -f·--format 등)도 강제로 보아 더 엄격하다
-#   (따옴표로 감싼 단일 강제 토큰 "-f"·"+main" 은 아래 G-P 가 토큰 단위로 본다) / 세그먼트 단위 판정
+# 긴 옵션은 철자가 force 를 따라갈 때 강제 표지다 — --format·--fork-point 처럼 --for 뒤 철자가 갈라지는 옵션은 접두 축약으로
+#   --force 계열이 될 수 없다(푸시의 긴 옵션 표 = `git push -h`).
+# ponytail: 강제 판정은 따옴표·히어독을 걷은 명령 전체 텍스트 — 같은 명령의 다른 세그먼트 토큰(rm -f·tail -f·date +%F·rm --force 등)도 강제로 보아 더 엄격하다
+#   (따옴표로 감싼 단일 강제 토큰 "-f"·"+main" 은 아래 G-P 가 토큰 단위로 본다 · 거부 문구가 읽은 토큰을 보여 준다) / 세그먼트 단위 판정
 # 일반 허락 판정은 HEAD 와 같은 식을 원문에 그대로 쓴다(넓히면 인용 속 문구가 대입처럼 보이는 회귀가 났다 — 2026-11-17 재리뷰 4라운드).
 # 위 줄 단위 원문 판정은 인용·주석 속 "; ALLOW_…" 꼴과 다른 세그먼트의 대입에도 맞는다 → 통과시키기 전에 아래 허락 재확인 관문을 거친다.
 # 출력 = deny JSON 하나(호출부가 출력 뒤 바로 종료한다).
@@ -276,12 +295,24 @@ json.dump({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecisio
 #   git … push 세그먼트마다 ①머리 대입(VAR=…)들 안에 ALLOW_GIT_PUSH=1 이 있어야 하고
 #   ②원격 삭제·미러·강제 토큰(--mirror·--delete·--prune 과 그 축약, -*d* 묶음, :ref, 따옴표를 벗긴 강제 토큰)이 있으면
 #   그 바로 뒤에 ALLOW_GIT_FORCE_PUSH=1 대입이 있어야 한다. 출력 = 거부 사유(빈 출력 = 통과).
+#   푸시 세그먼트 = 명령 자리(예약어·머리 대입을 벗긴 첫 낱말)의 git 뒤 전역옵션을 넘긴 "서브커맨드 후보 자리"(subcmd_at) 중
+#   push 인 자리가 있는 세그먼트다. 명령 자리가 아닌 git(앞붙이 명령 timeout·env·nohup 뒤나 `echo git push` 같은 인자 자리) 뒤에
+#   push 낱말이 있으면 서브커맨드 자리를 정할 수 없으므로 판정 불가로 거부한다(명령 자리 git 이 푸시로 확정되면 그 뒤 낱말은
+#   그 푸시의 인자라 보지 않는다 — 예 `git -C /src/git push` 의 경로 값).
+#   -C·-c·VALS(값 받는 긴 옵션)는 다음 낱말을 값으로 먹고, FLAGS(값 없는 긴 플래그 — git_has_subcommand 의 허용 목록과 같은 이름)와
+#   -p·-P 는 한 칸, VALS·--exec-path 의 `--이름=…`(빈 값 포함)도 한 칸이다. 그 밖의 대시 낱말(모르는 `--이름` 은 두 갈래, `-v`·`-h`·
+#   모르는 `--이름=…` 등은 한 칸)은 git 이 그 뒤를 서브커맨드로 실행하는지 모른다 — 그 뒤에서 얻은 push 후보는 푸시 세그먼트로
+#   인정하지 않고 판정 불가로 거부한다(인자 자리의 push 낱말이 "보이는 푸시"로 읽혀 셸 래퍼 속 푸시의 판정 불가 거부를 끄지 못하게).
+#   VALS 를 한 해석으로 읽는 것은 G-P 뿐이다(git_has_subcommand 는 허용 목록 밖의 `--이름` 을 모두 두 갈래로 본다 — 매치를 넓히는 쪽).
+#   확정 경로로 얻은 push 후보 자리에서만 ①②를 본다.
 #   전체 파싱 실패(ValueError — 걷지 않은 히어독 본문의 아포스트로피 등)면 줄 단위로 다시 나누고, 파싱 안 되는 줄에
 #   git 낱말과 push 가 함께 있으면 거부한다. push 세그먼트를 못 찾음·python 실패 = 거부(판정 불가).
 # ponytail: 셸 래퍼(sh -c "…") 안의 푸시는 세그먼트로 보이지 않는다 — 보이는 푸시 세그먼트가 하나도 없으면 판정 불가로
 #   거부되지만, 있으면 래퍼 안은 판정 밖이라 통과한다 · ANSI-C 인용 $'…' 안의 \' 는 shlex 가 닫히지 않은 따옴표로 읽는다 ·
 #   줄 단위 폴백은 여러 줄 인용과 줄 경계가 어긋나게 조립한 명령을 bash 와 다르게 나눌 수 있다
 #   / 업그레이드 = 셸 -c 본문 재귀(파괴 명령 가드 G-D2 와 같은 방식)·$'…' 해석·bash 파서 사용
+# ponytail: 앞붙이 명령 뒤의 허락 푸시(`ALLOW_GIT_PUSH=1 timeout 60 git push …`)도 명령 자리가 아니라 판정 불가로 거부된다(과차단)
+#   / 업그레이드 = 앞붙이 명령(timeout·nice·nohup·env·command)과 그 인자를 벗겨 명령 자리를 다시 정한다
 gate_allow() {
   CMD="$1" python3 -I - <<'PY'
 import os, re, shlex
@@ -330,7 +361,29 @@ except ValueError:  # 걷지 않은 히어독 본문의 아포스트로피 등 �
             if re.search(r"(^|[^A-Za-z0-9_.-])git([^A-Za-z0-9_-]|$)", line) and "push" in line:
                 print("판정 불가(푸시가 든 줄의 닫히지 않은 따옴표 등)"); raise SystemExit(0)
 RES = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
-VALOPTS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path")
+# 값 없는 전역 플래그 — 조회 = `git <옵션> x version` 이 "is not a git command" 를 내는 옵션.
+# VALS = 다음 낱말을 값으로 먹는 긴 전역옵션 — 조회 = 같은 명령이 version 을 내는 옵션. 값 유무를 아는 전역옵션(-C·-c·-p·-P·두 목록·
+#   VALS 와 --exec-path 의 `--이름=…`) 밖의 대시 낱말을 지난 push 후보는 거부한다.
+VALS = {"--config-env", "--attr-source", "--shallow-file", "--git-dir", "--work-tree", "--namespace"}
+FLAGS = {"--no-pager", "--paginate", "--bare", "--no-replace-objects", "--no-lazy-fetch", "--no-optional-locks", "--no-advice",
+         "--literal-pathspecs", "--no-literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"}
+def subcmd_at(a, j):
+    """git 낱말 다음 자리 j 에서 전역옵션을 넘긴 뒤 서브커맨드가 올 수 있는 자리들(오름차순)과, 값 유무를 모르는 대시 낱말을 지났는지(amb).
+    -C·-c·VALS 는 다음 낱말을 값으로 먹는다. FLAGS·-p·-P·`VALS 또는 --exec-path 의 --이름=…` 는 한 칸이다.
+    그 밖의 대시 낱말은 amb 를 세운다 — 모르는 `--이름` 은 두 갈래(값 없음 / 다음 낱말이 값), 나머지는 한 칸."""
+    out, todo, seen, amb = [], [j], set(), False
+    while todo:
+        j = todo.pop()
+        if j in seen or j >= len(a): continue
+        seen.add(j)
+        x = a[j]
+        if not x.startswith("-"): out.append(j)
+        elif x in ("-C", "-c") or x in VALS: todo.append(j + 2)
+        elif x in FLAGS or x in ("-p", "-P") or (x.startswith("--") and x.split("=", 1)[0] in VALS | {"--exec-path"} and "=" in x):
+            todo.append(j + 1)
+        elif re.match(r"--[A-Za-z][A-Za-z0-9-]*$", x): amb = True; todo += [j + 1, j + 2]
+        else: amb = True; todo.append(j + 1)
+    return sorted(out), amb
 found = False
 for a in segs:
     while a and a[0] in RES: a = a[1:]
@@ -338,17 +391,25 @@ for a in segs:
     for x in a:
         if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", x): break
         head.append(x)
+    cmd = len(head)  # 명령 자리
+    lastpush = max([i for i, y in enumerate(a) if y == "push"] or [-1])
     for g, x in enumerate(a):
-        if os.path.basename(x) != "git": continue
-        j = g + 1
-        while j < len(a) and a[j].startswith("-"):
-            j += 2 if a[j] in VALOPTS else 1
-        if j >= len(a) or a[j] != "push": continue
+        if g < cmd or os.path.basename(x) != "git": continue
+        if g > cmd:  # 명령 자리가 아닌 git — 뒤에 push 낱말이 있으면 서브커맨드 자리를 정할 수 없다(입력 길이에 선형)
+            if g < lastpush:
+                print("판정 불가(명령 자리가 아닌 git 뒤의 push — 앞붙이 명령이나 인자 자리)"); raise SystemExit(0)
+            continue
+        pos, amb = subcmd_at(a, g + 1)
+        cands = [j for j in pos if a[j] == "push"]
+        if not cands: continue
+        if amb or len(cands) > 1:  # 어느 해석이 진짜 서브커맨드인지 모른다 — 푸시 세그먼트로 인정하지 않고, 후보별로 다시 검사하지도 않는다(입력 길이에 선형)
+            print("판정 불가(값을 받는지 모르는 전역옵션 뒤라 서브커맨드 자리를 정하지 못함)"); raise SystemExit(0)
         found = True
         if "ALLOW_GIT_PUSH=1" not in head:
             print("허락 대입(ALLOW_GIT_PUSH=1)이 이 푸시 세그먼트 머리에 없음"); raise SystemExit(0)
-        rest = a[j + 1:]
+        rest = a[cands[0] + 1:]
         opts = rest[:rest.index("--")] if "--" in rest else rest
+        # --for… 는 여기서 철자를 가리지 않는다(바깥 강제 판정보다 넓다) — 푸시 세그먼트의 옵션 자리라 --format 류도 푸시 옵션이 아니다
         risky = [y for y in opts if any(len(y) >= 4 and full.startswith(y) for full in ("--mirror", "--delete", "--prune"))
                  or re.fullmatch(r"-[a-zA-Z]*[df][a-zA-Z]*|--for[a-z-]*(=.*)?", y)]
         risky += [y for y in rest if (y.startswith(":") and len(y) > 1) or re.fullmatch(r"\+.+", y)]
@@ -362,11 +423,16 @@ PY
 }
 
 _stripped=$(git_strip_quoted "$(git_strip_heredoc "$cmd")")
+_FORCE_RE='(^|[[:space:]])(-[a-zA-Z]*f[a-zA-Z]*|--for(c(e[a-z-]*)?)?(=[^[:space:]]*)?|\+[^[:space:]]+)([[:space:]]|$)'
 if printf '%s' "$cmd" | grep -Eq '(^|[;&|][[:space:]]*)ALLOW_GIT_PUSH=1[[:space:]]'; then
-  if printf '%s' "$_stripped" | grep -Eq '(^|[[:space:]])(-[a-zA-Z]*f[a-zA-Z]*|--for[a-z-]*(=[^[:space:]]*)?|\+[^[:space:]]+)([[:space:]]|$)' \
+  if printf '%s' "$_stripped" | grep -Eq "$_FORCE_RE" \
      && ! printf '%s' "$cmd" | grep -Eq '(^|[;&|][[:space:]]*)ALLOW_GIT_PUSH=1[[:space:]]+ALLOW_GIT_FORCE_PUSH=1[[:space:]]'; then  # 일반 허락 바로 뒤 대입으로만
+    # 읽은 토큰은 문구에 쓴다 — 거부 여부는 위 판정이 정했고, 추출이 비어도 거부한다.
+    _ftok=$(printf '%s' "$_stripped" | grep -oE "$_FORCE_RE" | head -n 1 | tr -d '[:space:]')
     deny "[푸시 가드] 강제 푸시 — ALLOW_GIT_PUSH=1 만으로는 열리지 않습니다.
-원격 이력을 덮어쓰는 푸시(-f·--force·--force-with-lease·+refspec)입니다. 사용자가 강제 푸시를 명시적으로 지시했을 때만
+강제 표지로 읽은 토큰: ${_ftok:-(추출 못 함)}
+이 판정은 푸시 세그먼트 밖의 토큰도 봅니다. 그 토큰이 푸시가 아닌 다른 명령의 것이면 그 명령과 푸시를 서로 다른 Bash 호출로 나누세요.
+원격 이력을 덮어쓰는 푸시(-f·--force·--force-with-lease·+refspec)가 맞으면 사용자가 강제 푸시를 명시적으로 지시했을 때만
 'ALLOW_GIT_PUSH=1 ALLOW_GIT_FORCE_PUSH=1 <명령>' 으로 다시 실행하세요."
     exit 0
   fi
@@ -390,8 +456,8 @@ reason="[푸시 가드] 푸시는 사용자 전담 — 해시까지만 보고하
 
   - 커밋이 끝났으면 해시를 보고하고 멈추세요.
   - 푸시가 필요해 보이면 사용자에게 알리되, 대신 실행하지 마세요.
-  - 따옴표('…'·"…") 안의 문자열은 판정에서 제외됩니다. 다만 히어독(<<EOF … EOF) 본문처럼
-    스트립이 보지 못하는 인용 형태와 셸 래퍼(sh -c "…") 안은 그대로 판정하므로, 실제 푸시가
+  - 따옴표('…'·\"…\") 안의 문자열은 판정에서 제외됩니다. 다만 히어독(<<EOF … EOF) 본문처럼
+    스트립이 보지 못하는 인용 형태와 셸 래퍼(sh -c \"…\") 안은 그대로 판정하므로, 실제 푸시가
     아닌데 막혔다면 그 문구를 변수로 조립하거나 아래 우회를 쓰세요.
 
 사용자가 이번 푸시를 명시적으로 지시한 경우에만 'ALLOW_GIT_PUSH=1 <명령>' 형태로 다시 실행하세요."

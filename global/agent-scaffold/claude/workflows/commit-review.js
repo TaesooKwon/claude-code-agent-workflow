@@ -28,9 +28,13 @@
  *   specRef string   설계서 경로(레포 상대) 또는 D목록 원문(선택). 있으면 behavior 관점 8번이 (a)요구 누락·부분 구현
  *                   (b)요청하지 않은 동작을 지적마다 설계서 줄 인용과 함께 본다. 없으면 8번은 "no spec" 으로 건너뛴다
  *                   (코드·intent 에서 요구를 역추론하지 않는다). lenses 에서 behavior 를 빼면 대조가 돌지 않는다(로그 경고).
- *   model   string   전 단계 모델 오버라이드. **미지정 = 메인 세션 모델 상속(권장 기본값)**.
+ *   model   string   전 단계 모델 오버라이드. 미지정 = 메인 세션 모델 상속.
+ *                   호출자가 넘길 기본값 = 'opus'(실행자 배정 스킬 executor-route 가 설치된 머신이면
+ *                   그 스킬의 A티어 커밋 리뷰 행이 정본) — 아래 하향 판정의 모델 기준(BASELINE_MODEL)도 이 값이다.
  *   finderModel / verifyModel  string  단계별 오버라이드(있으면 model 보다 우선).
  *   effort  string   추론 강도('low'|'medium'|'high'|'xhigh'|'max'). 미지정 = 세션 상속.
+ *                   스크립트는 추론 강도의 기준을 받지 않아, 넘긴 값이 'max' 가 아니면 판정 불가로 경고한다 —
+ *                   세션 값 그대로 돌리려면 넘기지 않는다.
  *   finderEffort / verifyEffort  string  단계별 오버라이드.
  *   mergeLineWindow  number  같은 파일에서 병합할 라인 근접 폭(기본 15). 0 이면 라인 근접 병합 끄기.
  *   mergeTitleSim    number  제목 토큰 overlap 계수 병합 임계(0~1, 기본 0.3). 1 초과면 제목 병합 끄기.
@@ -47,10 +51,18 @@
  *     - verify 약화 → 진짜 지적을 **거짓 기각** → 역시 결함이 그대로 커밋된다(verify 는 기본값이 기각이라
  *       약한 모델일수록 "애매하니 기각" 으로 쏠린다 = 안전한 방향으로 실패하지 않는다).
  *   ⇒ 그래서 **자동 하향은 넣지 않았다.** 낮추려면 호출자가 그 회차에 한해 명시적으로 넘긴다.
+ *   하향의 기준 — 모델 = 위 model 인자 설명의 호출 기본값(또는 사용자가 그 회차에 지시한 값) ·
+ *   추론 강도 = 사용자가 그 회차에 지시한 값, 없으면 세션 상속값.
+ *   그 기준을 넘기는 것은 하향이 아니고, 그보다 낮은 모델·추론 강도를 넘기는 것이 하향이다.
+ *   스크립트의 판정(MODEL_POLICY 블록) = 모델은 호출 기본값과 서열 허용 목록으로 견주고, 추론 강도는 기준을 받지 않아
+ *   서열 꼭대기('max')는 기준 이상, 그 밖의 값은 판정 불가로 친다. 기준 이상이 확실하면 정보 로그, 하향·판정 불가(목록 밖
+ *   값·판정 예외 포함)면 경고 로그 + 반환값 modelPolicy.reportToUser. 사용자가 그 회차에 호출 기본값과 다른 모델을
+ *   지시했으면 그 지시값 대비 판정은 호출자 몫이다. 모델을 넘기지 않은 단계는 스크립트가 실제 모델을 몰라
+ *   정보 로그로 알리고 reportToUser 에는 넣지 않는다.
  *   낮춰도 되는 경우의 예: 판정이 애매해 A 로 올렸지만 실질은 문구·주석·설정값 한 줄인 diff,
  *   같은 diff 를 이미 메인 모델로 한 번 리뷰한 뒤의 **델타 재리뷰**, 관점 하나만 재실행하는 재시도.
- *   ⚠️낮췄으면 **로그와 반환값(modelPolicy)에 남고, 사용자에게도 말해야 한다**(침묵 강등 금지 —
- *   리스크 티어링의 'B 로 판정했으면 사용자에게 말한다' 와 같은 축).
+ *   ⚠️낮췄으면 **사용자에게 말해야 한다**(침묵 강등 금지 — 리스크 티어링의 'B 로 판정했으면 사용자에게 말한다' 와
+ *   같은 축). 스크립트가 가린 하향은 경고 로그와 반환값 modelPolicy.reportToUser 에 남는다.
  *
  * ⚠️**반환값 읽는 법 — `reviewComplete` 가 true 일 때만 게이트 통과로 읽어라.**
  *   반환 객체의 키는 파일 끝 return 블록이 정본이다(게이트 판정 = reviewComplete, 미완결 사유 = lensStatus·uncoveredFiles·unverified)
@@ -175,13 +187,48 @@ function tune(base, model, effort) {
   if (effort) o.effort = effort
   return o
 }
+// 하향 판정(침묵 강등 금지 — 기준 = 머리 주석 "하향의 기준"). 넘긴 값이 기준 이상으로 확실하면 정보 로그,
+// 하향·판정 불가면 경고 로그 + MODEL_POLICY.reportToUser(반환값 modelPolicy 로 회수된다).
+// MODEL_ORDER 는 허용 목록이다(낮음 → 높음) — 목록 밖 값·문자열 아닌 값은 판정 불가로 경고하고, 새 이름은 서열을 확인한 뒤에만 넣는다.
+const MODEL_ORDER = ['haiku', 'sonnet', 'opus', 'fable']
+const BASELINE_MODEL = 'opus' // 머리 주석 model 인자의 호출 기본값 — args 로 바꾸지 않는다(호출자가 기준을 낮춰 경고를 끌 수 없게)
+// ponytail: 추론 강도는 세션 값과 견주지 못해 서열 꼭대기 밖의 값은 판정 불가로 경고한다 / 런타임이 세션 effort 를 스크립트에 넘기면 그 값을 기준으로 서열 비교
+const EFFORT_TOP = 'max' // 머리 주석 effort 인자 서열의 꼭대기
+function modelVerdict(m) {
+  const v = MODEL_ORDER.indexOf(m)
+  if (v < 0) return '판정 불가 — 허용 목록 밖 값'
+  return v >= MODEL_ORDER.indexOf(BASELINE_MODEL) ? 'ok' : '하향'
+}
 const MODEL_POLICY = {
   finder: { model: FINDER_MODEL || '(세션 상속)', effort: FINDER_EFFORT || '(세션 상속)' },
   verify: { model: VERIFY_MODEL || '(세션 상속)', effort: VERIFY_EFFORT || '(세션 상속)' },
+  baselineModel: BASELINE_MODEL,
+  reportToUser: [],
 }
-// 침묵 강등 금지 — 낮췄으면 로그에 남긴다(반환값 modelPolicy 로도 회수된다).
-if (FINDER_MODEL || VERIFY_MODEL || FINDER_EFFORT || VERIFY_EFFORT) {
-  log(`⚠️ 모델·추론강도 오버라이드: finder=${MODEL_POLICY.finder.model}/${MODEL_POLICY.finder.effort} · verify=${MODEL_POLICY.verify.model}/${MODEL_POLICY.verify.effort} — 이 사실을 사용자에게 보고하라.`)
+// 판정 중 예외(값의 문자열 변환 실패 등)는 경고로 접고 리뷰는 계속 돈다 — 예외 문구는 값을 보간하지 않는다.
+try {
+  const stages = [
+    { stage: 'finder', model: FINDER_MODEL, effort: FINDER_EFFORT },
+    { stage: 'verify', model: VERIFY_MODEL, effort: VERIFY_EFFORT },
+  ]
+  stages.forEach((s) => {
+    const vm = s.model ? modelVerdict(s.model) : 'ok'
+    if (vm !== 'ok') MODEL_POLICY.reportToUser.push(`${s.stage}.model=${JSON.stringify(s.model)}(${vm})`)
+    if (s.effort && s.effort !== EFFORT_TOP) MODEL_POLICY.reportToUser.push(`${s.stage}.effort=${JSON.stringify(s.effort)}(판정 불가 — 추론 강도 기준을 받지 않는다)`)
+  })
+  const now = `finder=${MODEL_POLICY.finder.model}/${MODEL_POLICY.finder.effort} · verify=${MODEL_POLICY.verify.model}/${MODEL_POLICY.verify.effort}`
+  if (MODEL_POLICY.reportToUser.length) {
+    log(`⚠️ 모델·추론강도 하향 또는 판정 불가: ${MODEL_POLICY.reportToUser.join(', ')} (${now}) — 이 사실을 사용자에게 보고하라.`)
+  } else if (FINDER_MODEL || VERIFY_MODEL || FINDER_EFFORT || VERIFY_EFFORT) {
+    log(`ℹ️ 모델·추론강도 오버라이드 — 넘긴 값이 스크립트 기준 이상(모델 ≥ 호출 기본값 ${BASELINE_MODEL} · 추론 강도 = ${EFFORT_TOP})이라 하향 경고를 내지 않는다: ${now}`)
+  }
+  const inherit = stages.filter((s) => !s.model).map((s) => s.stage)
+  if (inherit.length) {
+    log(`ℹ️ 모델을 넘기지 않은 단계(${inherit.join('·')}) — 실제 모델은 실행 엔진이 정하고 스크립트는 모른다. 쓰인 모델이 ${BASELINE_MODEL} 아래로 확인될 때만 하향으로 사용자에게 보고하라 · model:'${BASELINE_MODEL}' 를 넘기면 이 확인이 필요 없다.`)
+  }
+} catch (e) {
+  MODEL_POLICY.reportToUser.push('판정 예외')
+  log('⚠️ 모델·추론강도 판정 중 예외 — 넘긴 값이 기준 이상인지 가리지 못했다. modelPolicy 를 사용자에게 보고하라.')
 }
 
 const CONTEXT = `
@@ -741,6 +788,6 @@ return {
     filesWithFindings: filesWithFindings.length,
     warning: mergeWarning,
   },
-  // 어떤 모델·추론강도로 돌았는지 회수한다. '(세션 상속)' 이 아닌 값이 있으면 **사용자에게 보고할 것**.
+  // 어떤 모델·추론강도로 돌았는지와 하향 판정을 회수한다. reportToUser 가 비어 있지 않으면(하향·판정 불가) **사용자에게 보고할 것**.
   modelPolicy: MODEL_POLICY,
 }

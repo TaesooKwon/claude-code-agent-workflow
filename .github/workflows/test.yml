@@ -91,7 +91,10 @@ jobs:
             test-doctor-deny.sh \
             test-doctor-5e.sh \
             test-doctor-drift.sh \
-            test-doctor-snapshot.sh; do
+            test-doctor-snapshot.sh \
+            test-doctor-static.sh \
+            test-commit-review.sh \
+            scripts/live-edit.test.sh; do
             echo "::group::$t"
             bash "$t" || { echo "FAILED: $t"; fail=1; }
             echo "::endgroup::"

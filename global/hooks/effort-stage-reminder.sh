@@ -3,8 +3,12 @@
 # PreToolUse(Skill|Workflow) 전역 훅 — 검증·리뷰 단계에 들어서면 effort 사다리를 세션당 1회 상기한다(경고형, 차단 없음).
 #   진입 신호: 스킬 harness · regress-* · playwright-verify · code-review(빌트인 A티어 리뷰) · commit-review / 워크플로 commit-review·delta-review(scriptPath·name·script 본문).
 #   effort 전환은 사용자 명령(/effort)이라 에이전트는 권고만 한다. 근거 = ~/.claude/rules-rationale/effort-model-operation.md
+#   훅 입력의 effort.level 이 high·xhigh·max 면 침묵한다(이미 높은 단계 — 그 값들일 때만 침묵하고, 필드가 없거나 다른 값이면 안내).
+#   팀 좌석이면 침묵한다 — 판정 = CLAUDE_CONFIG_DIR 에서 끝의 / 를 뗀 값이 "$HOME/.claude-team" 과 정확히 같을 때(값·HOME 이 비었거나 다르면 안내).
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat)
+[ -n "${HOME:-}" ] && [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ "${CLAUDE_CONFIG_DIR%/}" = "$HOME/.claude-team" ] && exit 0
+case "$(printf '%s' "$input" | jq -r '.effort.level // empty' 2>/dev/null)" in high|xhigh|max) exit 0 ;; esac
 tool=$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"' 2>/dev/null)
 hit=""

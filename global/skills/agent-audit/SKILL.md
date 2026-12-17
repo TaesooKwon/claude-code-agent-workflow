@@ -26,6 +26,7 @@ bash ~/.claude/skills/agent-audit/scripts/audit.sh --fast     # 킷 doctor·test
 - **훅 로그 건강:** `~/.claude/hooks/*.log` tail로 BLOCK/PASS가 실제 찍히는지(죽은 훅 탐지).
 - **저발동 스킬·무발화 훅:** `scripts/skill-usage-report.sh [일수]`(호출 0 스킬) + `hook-obs-report.sh`(「은퇴 후보」 = block·ask·warn 0 이고 정책 강제≠기록·보조) → description 보강·은퇴 **후보로 제시만**(처분은 사용자). 월 1회는 `hook-events-retention.sh` 가 세션 시작에 상기한다. 안전 가드(운영 DB·푸시·시크릿)는 발동 0이어도 제외.
 - **과발동 훅:** `hook-obs-report.sh` 의 발동률 상위 훅을 표본으로 확인 — 좋은 코드·정상 명령에 계속 걸리면 제거·완화 신호다("A rule that fires constantly on good code is the sign to remove it" — mattpocock/skills `docs/engineering/retro.md:39` @5863806, MIT). hook-obs 로그는 명령 원문을 기록하지 않으므로(`hook-obs.sh` 헤더) 표본 판정은 그 시각의 세션 기록·훅 자체 로그로 한다. 후보 제시만(처분은 사용자).
+- **모델 세대 교체 뒤 문구 감사:** 모델 세대가 바뀌면 `/doctor prompt-audit` 를 전역 규약·좌석 규약·스킬·업무 레포 규약에 다시 돌린다 — 옛 모델에 맞춰 쓴 지시 문구를 찾는 읽기 전용 점검이라 결과는 제안이고, 적용은 사용자 승인 뒤(번들 스킬이라 번들 스킬을 꺼 두면 쓸 수 없다).
 
 ## 3. 마무리
 

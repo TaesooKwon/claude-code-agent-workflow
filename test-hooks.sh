@@ -482,6 +482,9 @@ t "git add -u → 차단" deny git-add-all-guard.sh "$(json_cmd 'git add -u' "$R
 t "git commit -am → 차단" deny git-add-all-guard.sh "$(json_cmd 'git commit -am "x"' "$R")"
 t "cd && git add -A && commit(복합) → 차단" deny git-add-all-guard.sh "$(json_cmd 'cd /x && git add -A && git commit -m x' "$R")"
 t "git -C /repo add . (전역옵션) → 차단" deny git-add-all-guard.sh "$(json_cmd 'git -C /repo add .' "$R")"
+# 2026-12-17 N1 — 픽스처 lib 가 긴 전역옵션의 떨어진 값(이름 목록 밖)을 넘긴다
+t "git --attr-source HEAD add -A (값 받는 긴 전역옵션) → 차단" deny git-add-all-guard.sh "$(json_cmd 'git --attr-source HEAD add -A' "$R")"
+t "git --no-pager grep -n add . (값 없는 전역 플래그 목록) → 통과" allow git-add-all-guard.sh "$(json_cmd 'git --no-pager grep -n add .' "$R")"
 t "sh -c 래핑 git add -A → 차단" deny git-add-all-guard.sh "$(json_cmd 'sh -c "git add -A"' "$R")"
 t "git add -- . → 차단" deny git-add-all-guard.sh "$(json_cmd 'git add -- .' "$R")"
 t "git add <명시 경로> → 통과" allow git-add-all-guard.sh "$(json_cmd 'git add src/a.java docs' "$R")"

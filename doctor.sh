@@ -168,7 +168,7 @@ else
   #   끝의 따옴표·공백은 [5b] 와 같이 뗀다).
   sj_ok=0; [ -f "$SJ" ] && command -v jq >/dev/null 2>&1 && jq -e 'type=="object"' "$SJ" >/dev/null 2>&1 && sj_ok=1
   reg_of() { [ "$sj_ok" = 1 ] && jq -r --arg e "$1" '[.hooks[$e][]?.hooks[]?.command // empty | split("/") | last | sub("[^A-Za-z0-9._-]+$";"")] | unique | .[]' "$SJ" 2>/dev/null; }
-  nreg=0; for b in $mhooks; do for ev in PreToolUse SessionStart UserPromptSubmit; do reg_of "$ev" | grep -qxF "$b" && nreg=$((nreg+1)); done; done
+  nreg=0; for b in $mhooks; do for ev in PreToolUse SessionStart UserPromptSubmit StopFailure; do reg_of "$ev" | grep -qxF "$b" && nreg=$((nreg+1)); done; done
   if [ ! -d "$TEAM" ] && [ "$nreg" = 0 ]; then
     if [ -f "$SJ" ] && [ "$sj_ok" = 0 ]; then warn "settings.json 을 JSON 으로 못 읽음(jq 없음 또는 깨짐) — 모듈 훅 등록 여부를 몰라 [5d] 건너뜀"
     else ok "좌석 폴더(~/.claude-team) 없음·모듈 훅 미등록 — 건너뜀(메인 단독)"; fi
@@ -189,6 +189,29 @@ else
         [ -n "$b" ] || continue
         reg_of "$ev" | grep -qxF "$b" || w5d "모듈 훅 미등록: $ev → $b (INSTALL.md 7단계)"
       done < <(jq -r '.hooks | to_entries[] | .key as $e | .value[] | .hooks[] | "\($e)\t\(.command | split("/") | last | sub("[^A-Za-z0-9._-]+$";""))"' "$MOD/settings.hooks.json" 2>/dev/null)
+      # 속성 대조 — 라이브에 그 (이벤트, 파일명) 등록이 있으면 그룹의 matcher 와 훅 객체의 onFailure 가 조각과 같은가(대조 속성 = 이 둘).
+      #   같은 쌍이 라이브에 여러 번 있으면 두 속성이 함께 일치하는 등록이 하나도 없을 때 낸다. matcher 없음은 "", onFailure 없음은 null 로 본다.
+      #   갱신 절차 = INSTALL.md 7단계(조각의 속성을 바꾼 뒤 라이브 등록과 어긋난 것을 여기서 잡는다).
+      # ponytail: matcher "" 와 "*" 를 다른 값으로 본다 / 오탐이 나오면 두 값을 같은 값으로 정규화
+      if pattr="$(jq -rs '
+          def base: (.command // "") | tostring | split("/") | last | sub("[^A-Za-z0-9._-]+$";"");
+          def mt: (.matcher // "") | tojson;
+          def of: (.onFailure // null) | tojson;
+          .[0] as $live
+          | .[1].hooks | to_entries[] | .key as $e | .value[] | mt as $fm | .hooks[] | base as $b | of as $fo
+          | [ ($live.hooks[$e] // [])[] | mt as $lm | (.hooks // [])[] | select(base == $b) | {m: $lm, o: of} ] as $l
+          | select(($l | length) > 0 and ($l | any(.m == $fm and .o == $fo) | not))
+          | ([ (if ($l | any(.m == $fm)) then empty else "matcher 라이브 \($l | map(.m) | unique | join("/")) · 패키지 \($fm)" end),
+               (if ($l | any(.o == $fo)) then empty else "onFailure 라이브 \($l | map(.o) | unique | join("/")) · 패키지 \($fo)" end) ]
+             | if length == 0 then ["matcher·onFailure 가 같은 등록에서 함께 일치하지 않음"] else . end) as $d
+          | "\($e)\t\($b)\t\($d | join(" · "))"' "$SJ" "$MOD/settings.hooks.json" 2>/dev/null)"; then
+        while IFS=$'\t' read -r ev b d; do
+          [ -n "$b" ] || continue
+          w5d "모듈 훅 등록 속성이 패키지와 다름: $ev → $b ($d) — INSTALL.md 7단계의 갱신 절차"
+        done <<EOF_PATTR
+$pattr
+EOF_PATTR
+      else w5d "모듈 훅 등록 속성을 대조하지 못함(라이브 hooks 가 이벤트별 배열·훅 객체 꼴이 아님) — 등록 속성 대조 생략"; fi
     elif [ "$sj_ok" = 1 ]; then w5d "패키지 settings.hooks.json 을 JSON 으로 못 읽음 — 등록 대조 생략"; fi
     if [ -d "$TEAM" ]; then
       # 필수 링크 — 좌석이 훅·스킬을 메인과 공유하는지(→ ~/.claude)
@@ -306,48 +329,110 @@ else
   fi
 fi
 
-echo "=== [5e] 운영 DB MCP 확인창(destructive-cmd-ask) 등록 · 킷 실명 반출 ==="
-# 훅 판정 = 서버명 규칙(소문자화해 -db 로 끝나고 개발 DB 접미사가 아니면 ask). 개발 DB 접미사 = 명시 목록(-dev-db·-devserver-db) —
+_tl() {  # 표시용 — 홈 절대경로 앞부분을 ~ 로($HOME 과 그 물리 경로(pwd -P) 둘 다)
+  local tl='~' v ph; ph=$(cd "$HOME" 2>/dev/null && pwd -P) || ph=$HOME
+  v=${1/#"$HOME"/$tl}; printf '%s' "${v/#"$ph"/$tl}"
+}
+# 라이브 settings 의 hooks 꼴 = 이벤트별 배열 · 그룹 객체 · 그룹의 hooks 배열 · 훅 객체 — [5e]·[5h] 판정의 전제(아니면 판정 불가).
+HSHAPE='(.hooks // {}) | type == "object" and all(.[]; type == "array" and all(.[]; type == "object" and ((.hooks // []) | type == "array") and all((.hooks // [])[]; type == "object")))'
+# 훅 파일 판정([5e]·[5h] 공용) — 입력 = 따옴표를 걷은 등록 command 줄들(걷어서 "$X"/… 꼴도 한 낱말로 본다).
+#   _htoks: stdin 의 command 줄들 → 경로 토큰 줄(.sh·.py·.js·.mjs 로 끝나는 낱말 · 앞의 NAME= 대입은 뗀다 · 정렬·중복 제거).
+#   _hfile <토큰> <command 줄들>: ~/·$HOME/·${HOME}/ 를 풀어 HFP 에 두고 rc 로 알린다 — 0 정합 · 1 판정 안 함(그 밖의 변수가 남거나 상대경로)
+#     · 2 파일 없음 · 3 실행권한 없음. 실행권한은 그 토큰이 인터프리터 뒤(`bash`·`sh`·`python`·`python3`·`node` `<토큰>`)나 `NAME=<토큰>` 이
+#     아닌 자리에 한 줄에서라도 나올 때만 본다(직접 실행 — hook-obs 래퍼의 폴백 `exec <토큰>` 등).
+# ponytail: 공백이 든 경로는 토큰 추출이 못 다룬다 · 인터프리터 예외는 인터프리터 바로 뒤에 토큰이 오는 꼴만 받는다(옵션이 끼거나
+#   목록 밖 인터프리터면 실행권한 경고가 날 수 있다) / 업그레이드 = command 를 셸 단어로 쪼개 첫 실행 단어가 토큰 자신일 때만 실행권한을 본다
+_htoks() { grep -oE '[^ ;|&()]+\.(sh|py|js|mjs)([ ;|&()]|$)' | sed -E -e 's/[ ;|&()]$//' -e 's/^[A-Za-z_][A-Za-z0-9_]*=//' | sort -u; }
+_hfile() {
+  local tok=$1 dc rest ip needx=0
+  HFP=$tok
+  case "$HFP" in "~/"*) HFP="$HOME/${HFP#\~/}" ;; '$HOME/'*) HFP="$HOME/${HFP#\$HOME/}" ;; '${HOME}/'*) HFP="$HOME/${HFP#\$\{HOME\}/}" ;; esac
+  case "$HFP" in *'$'*|*'`'*) return 1 ;; /*) ;; *) return 1 ;; esac
+  while IFS= read -r dc; do
+    case "$dc" in *"$tok"*) ;; *) continue ;; esac
+    rest=${dc//"=$tok"/}; for ip in bash sh python python3 node; do rest=${rest//"$ip $tok"/}; done
+    case "$rest" in *"$tok"*) needx=1 ;; esac
+  done <<EOF_HFC
+$2
+EOF_HFC
+  [ -f "$HFP" ] || return 2
+  if [ "$needx" = 1 ] && [ ! -x "$HFP" ]; then return 3; fi
+  return 0
+}
+
+echo "=== [5e] 실패 시 차단 훅 등록(킷 템플릿 onFailure=block) · 운영 DB MCP 확인창(destructive-cmd-ask) matcher · 킷 실명 반출 ==="
+# 실패 시 차단 등록 = 킷 템플릿 hooks 에서 onFailure 가 "block" 인 훅 객체
+#   (모집단 = jq -r '.hooks|to_entries[]|.key as $e|.value[]|.hooks[]?|select(.onFailure=="block")|"\($e) \(.command)"' global/settings.json.template).
+#   그 (이벤트, 훅 파일명)마다 ①라이브 같은 이벤트에 등록이 있는가 ②그 등록(훅 객체)마다 onFailure 가 "block" 인가 ③등록 command 가 가리키는
+#   훅 파일의 실재·실행권한(판정 = 위 _hfile · 직접 실행 여부는 라이브 등록 command 전부에서 본다). onFailure 가 없으면 훅이 못 뜨거나 죽거나
+#   시간 초과일 때 검사 없이 통과한다.
+#   같은 훅 = command 안 '/hooks/<이름>.(sh|py|js|mjs)' 의 파일명(hook-obs.sh 제외 · 없으면 command 전체 — 아래 hnames = bootstrap-machine.sh
+#   settings jq 의 hnames 와 같은 판정). 템플릿 쪽은 hn(command 전체로 물러나지 않음) — 이름을 못 뽑은 템플릿 등록은 판정 불가로 알린다.
+#   모듈 조각(global/modules/team-seat/settings.hooks.json)의 등록 속성은 [5d] 가 본다. 여기서 판정한 경로 토큰(J5E)은 [5h] 가 다시 보지 않는다.
+#   bootstrap 병합은 onFailure 가 없는 기존 등록에만 템플릿 값을 넣고 사용자가 정한 값은 둔다 — 그 밖(값이 다른 등록·bootstrap 을 다시 돌리지 않는
+#   설치된 머신)은 손으로 넣는다(확인 = bootstrap-machine.sh 의 settings jq ⑤ · 라이브 편집 절차 = scripts/live-edit.sh 머리 주석).
+# 운영 DB MCP 확인창 — 훅 판정 = 서버명 규칙(소문자화해 -db 로 끝나고 개발 DB 접미사가 아니면 ask). 개발 DB 접미사 = 명시 목록(-dev-db·-devserver-db) —
 #   destructive-cmd-ask.sh 의 제거 목록과 아래 awk 를 함께 고친다. matcher 가 그 이름을 안 받으면 훅이 아예 안 돈다(무음 소실).
 # 대조 표본 = example-*-db 이름(실명 아님) — Claude Code matcher 를 정규식 전체일치로 근사해 jq test 로 본다.
 # ponytail: matcher 의 단순 문자열(정규식 아님) 판정 규칙은 근사 / 오판이 관측되면 Claude Code 의 matcher 판정 규칙으로 맞춘다.
-if [ -f "$DEST/settings.json" ] && command -v jq >/dev/null 2>&1; then
-  dm="$(jq -r '[.hooks.PreToolUse[]? | select(any(.hooks[]?; (.command // "") | test("destructive-cmd-ask\\.sh"))) | (.matcher // "")] | .[]' "$DEST/settings.json" 2>/dev/null)"
-  if [ -z "$dm" ]; then warn "destructive-cmd-ask 가 PreToolUse 에 등록돼 있지 않음 — 파괴 명령·운영 DB MCP 확인창 없음(bootstrap-machine.sh 재실행)"
-  else
+J5E=''
+HN_JQ='def hn: [(.command // "") | tostring | scan("/hooks/([A-Za-z0-9._-]+\\.(?:sh|py|js|mjs))") | .[0]] - ["hook-obs.sh"];
+  def hnames: ((.command // "") | tostring) as $c | hn | if length > 0 then . else [$c] end;'
+if ! command -v jq >/dev/null 2>&1; then warn "jq 없음 — 실패 시 차단 등록·destructive-cmd-ask matcher 판정 불가"
+elif [ ! -f "$DEST/settings.json" ]; then warn "라이브 settings.json 없음 — 실패 시 차단 등록·destructive-cmd-ask matcher 판정 불가"
+elif ! jq -e "$HSHAPE" "$DEST/settings.json" >/dev/null 2>&1; then
+  warn "라이브 settings.json 의 hooks 를 이벤트별 배열·훅 객체 꼴로 못 읽음(JSON 깨짐·형식) — 실패 시 차단 등록·destructive-cmd-ask matcher 판정 불가"
+else
+  # matcher — destructive-cmd-ask 등록이 있을 때만(없으면 아래 실패 시 차단 대조가 미등록을 알린다)
+  dm="$(jq -r "$HN_JQ"' [.hooks.PreToolUse[]? | select(any((.hooks // [])[]; any(hnames[]; . == "destructive-cmd-ask.sh"))) | (.matcher // "")] | .[]' "$DEST/settings.json" 2>/dev/null)"
+  if [ -n "$dm" ]; then
     miss="$(printf '%s\n' "$dm" | jq -Rr 'select(length > 0) as $m | ["Bash","mcp__example-real-db__q","mcp__example-prod-db__q","mcp__example-prd-db__q"] | map(select(test("^(" + $m + ")$") | not)) | .[]' 2>/dev/null | sort -u | tr '\n' ' ')"
     [ -z "$miss" ] && ok "destructive-cmd-ask matcher 가 Bash·운영 DB MCP(-db 규칙) 를 받음" \
       || warn "destructive-cmd-ask matcher 가 받지 않는 호출: ${miss}— 킷 matcher(Bash|mcp__.*-[Dd][Bb]__.*) 로 교체(bootstrap 의 matcher 교체 조건은 bootstrap-machine.sh 의 settings jq)"
-    # 실패 시 차단 — 등록(훅 객체)마다 onFailure 가 "block" 인가. 없으면 훅이 못 뜨거나 죽거나 시간 초과일 때 확인 없이 통과한다.
-    #   bootstrap 병합은 이미 있는 등록의 키를 바꾸지 않으므로 기존 머신엔 손으로 넣는다(확인 = bootstrap-machine.sh 의 settings jq).
-    nof="$(jq -r '[.hooks.PreToolUse[]?.hooks[]? | select((.command // "") | test("destructive-cmd-ask\\.sh")) | select(.onFailure != "block")] | length' "$DEST/settings.json" 2>/dev/null)"
-    [ "$nof" = 0 ] && ok "destructive-cmd-ask 등록이 실패 시 차단(onFailure=block)" \
-      || warn "destructive-cmd-ask 등록에 \"onFailure\": \"block\" 없음(${nof:-?}건) — 훅이 못 뜨거나 죽거나 시간 초과면 확인 없이 통과한다. 킷 템플릿 등록처럼 그 훅 객체에 추가"
-    # 등록이 가리키는 훅 파일 — command 안의 경로 토큰(~·$HOME·${HOME} 풀기)마다 실재, 그리고 실행권한은 그 토큰이 `bash <토큰>`·`sh <토큰>`
-    #   꼴이 아닌 자리(직접 실행 — hook-obs 래퍼의 `bash "$W" <토큰>`·폴백 `exec <토큰>`)에 한 번이라도 나올 때만 본다.
-    # ponytail: 공백이 든 경로는 토큰 추출이 못 다룬다(공백에서 끊긴다) / 그런 등록이 생기면 jq 로 command 를 셸 단어로 쪼개 판정한다.
-    dcmds="$(jq -r '.hooks.PreToolUse[]?.hooks[]? | (.command // "") | select(test("destructive-cmd-ask\\.sh"))' "$DEST/settings.json" 2>/dev/null)"
-    while IFS= read -r tok; do
-      [ -n "$tok" ] || continue
-      needx=0
-      while IFS= read -r dc; do
-        case "$dc" in *"$tok"*) ;; *) continue ;; esac
-        rest=${dc//bash $tok/}; rest=${rest//sh $tok/}
-        case "$rest" in *"$tok"*) needx=1 ;; esac
-      done <<EOF_DCC
-$dcmds
-EOF_DCC
-      hp=$tok
-      case "$hp" in "~/"*) hp="$HOME/${hp#\~/}" ;; '$HOME/'*) hp="$HOME/${hp#\$HOME/}" ;; '${HOME}/'*) hp="$HOME/${hp#\$\{HOME\}/}" ;; esac
-      if [ ! -f "$hp" ]; then warn "destructive-cmd-ask 등록이 가리키는 훅 파일 없음: ${hp/#$HOME/~}"
-      elif [ "$needx" = 1 ] && [ ! -x "$hp" ]; then warn "destructive-cmd-ask 훅 파일 실행권한 없음(등록이 직접 실행한다): ${hp/#$HOME/~}"
-      elif [ -x "$hp" ]; then ok "destructive-cmd-ask 훅 파일 실재·실행 가능(${hp/#$HOME/~})"
-      else ok "destructive-cmd-ask 훅 파일 실재(${hp/#$HOME/~} — 등록이 bash·sh 로 실행해 실행 비트 불필요)"; fi
-    done <<EOF_DCA
-$(printf '%s\n' "$dcmds" | grep -oE '[^ "'"'"']*destructive-cmd-ask\.sh' | sort -u)
-EOF_DCA
   fi
-else warn "settings.json/jq 없음 — destructive-cmd-ask 등록 확인 불가"; fi
+  if ! p5e="$(jq -r "$HN_JQ"' if ('"$HSHAPE"') then ((.hooks // {}) | to_entries[] | .key as $e | .value[] | (.hooks // [])[] | select(.onFailure == "block")
+        | (hn | if length > 0 then .[] else "" end) as $b | "\($e)\t\($b)") else error("hooks") end' "$TMPL" 2>/dev/null)"; then
+    warn "킷 템플릿(global/settings.json.template)을 못 읽음(없음·JSON 깨짐·hooks 가 이벤트별 배열·훅 객체 꼴이 아님) — 실패 시 차단 등록 판정 불가"
+  elif [ -z "$p5e" ]; then ok "킷 템플릿에 실패 시 차단 등록(onFailure=block) 없음 — 대조 대상 없음"
+  else
+    acmd="$(jq -r '(.hooks // {})[][] | (.hooks // [])[] | .command | strings | gsub("[\n\t]"; " ")' "$DEST/settings.json" 2>/dev/null | tr -d "\"'")"
+    while IFS=$'\t' read -r e b; do
+      [ -n "$e" ] || continue
+      if [ -z "$b" ]; then warn "킷 템플릿의 실패 시 차단 등록(hooks.$e)에서 훅 파일 이름(/hooks/<이름>.sh 등)을 못 뽑음 — 그 등록은 판정 불가"; continue; fi
+      n=${b%.*}
+      IFS=$'\t' read -r nreg nbad <<EOF_P5C
+$(jq -r --arg e "$e" --arg b "$b" "$HN_JQ"' [(.hooks[$e] // [])[] | (.hooks // [])[] | select(any(hnames[]; . == $b))] | "\(length)\t\(map(select(.onFailure != "block")) | length)"' "$DEST/settings.json" 2>/dev/null)
+EOF_P5C
+      case "${nreg:-x}${nbad:-x}" in *[!0-9]*) warn "$n 등록을 라이브 settings.json 과 대조하지 못함 — 판정 불가"; continue ;; esac
+      if [ "$nreg" = 0 ]; then
+        warn "$n 가 $e 에 등록돼 있지 않음(킷 템플릿의 실패 시 차단 등록) — 킷 템플릿 global/settings.json.template 의 $n 등록 객체(matcher·onFailure 포함)를 머신 토큰(__HOME__ 등)을 치환한 뒤(bootstrap-machine.sh 의 subst 와 같은 치환) 라이브 settings.json 의 hooks.$e 에 넣는다(라이브 편집 = 킷 scripts/live-edit.sh)"
+        continue
+      fi
+      [ "$nbad" = 0 ] && ok "$n 등록이 실패 시 차단(onFailure=block)" \
+        || warn "$n 등록에 \"onFailure\": \"block\" 없음(${nbad}건) — 훅이 못 뜨거나 죽거나 시간 초과면 검사 없이 통과한다. 킷 템플릿 등록처럼 그 훅 객체에 추가(라이브 편집 = 킷 scripts/live-edit.sh)"
+      pcmd="$(jq -r --arg e "$e" --arg b "$b" "$HN_JQ"' (.hooks[$e] // [])[] | (.hooks // [])[] | select(any(hnames[]; . == $b)) | .command | strings | gsub("[\n\t]"; " ")' "$DEST/settings.json" 2>/dev/null | tr -d "\"'")"
+      ntok=0
+      while IFS= read -r tok; do
+        [ -n "$tok" ] && [ "${tok##*/}" = "$b" ] || continue
+        ntok=$((ntok+1)); J5E="$J5E
+$tok"
+        _hfile "$tok" "$acmd"
+        case $? in
+          0) if [ -x "$HFP" ]; then ok "$n 훅 파일 실재·실행 가능($(_tl "$HFP"))"
+             else ok "$n 훅 파일 실재($(_tl "$HFP") — 등록이 직접 실행하지 않아 실행 비트 불필요)"; fi ;;
+          1) warn "$n 등록의 훅 파일 경로를 풀 수 없음($(_tl "$tok") — ~·\$HOME 밖의 변수나 상대경로) — 훅 파일 실재 판정 불가" ;;
+          2) warn "$n 등록이 가리키는 훅 파일 없음: $(_tl "$HFP") — 등록의 경로가 맞으면 킷 global/hooks/$b 를 머신 토큰을 치환해(bootstrap-machine.sh 의 subst) 그 자리에 설치하고, 경로가 틀렸으면 등록의 command 를 고친다" ;;
+          3) warn "$n 훅 파일 실행권한 없음(등록이 직접 실행한다): $(_tl "$HFP") — chmod +x $(_tl "$HFP")" ;;
+        esac
+      done <<EOF_P5T
+$(printf '%s\n' "$pcmd" | _htoks)
+EOF_P5T
+      [ "$ntok" = 0 ] && warn "$n 등록 command 에서 훅 파일 경로(…/$b)를 못 뽑음 — 훅 파일 실재 판정 불가"
+    done <<EOF_P5E
+$(printf '%s\n' "$p5e" | sort -u)
+EOF_P5E
+  fi
+fi
 # 실명 반출 — 이 머신의 MCP 서버명 중 규칙상 운영 DB 인 이름이 킷(추적 + 미추적·무시 제외)에 있으면 경고. 이름만 다루고 접속정보는 읽지 않는다.
 if command -v jq >/dev/null 2>&1; then
   pnames="$( { jq -r '.. | objects | .mcpServers? // empty | objects | keys[]' "$HOME/.claude.json" 2>/dev/null
@@ -382,10 +467,6 @@ if git -C "$KIT_DIR" rev-parse --git-dir >/dev/null 2>&1; then
   if [ -f "$want_hp/pre-push" ]; then [ -x "$want_hp/pre-push" ] && ok "githooks/pre-push (+x)" || warn "githooks/pre-push 실행권한 없음(chmod +x)"
   else warn "원본 체크아웃에 githooks/pre-push 없음($want_hp)"; fi
 else warn "킷이 git 체크아웃이 아님 — push 검사 훅 확인 생략"; fi
-_tl() {  # 표시용 — 홈 절대경로 앞부분을 ~ 로($HOME 과 그 물리 경로(pwd -P) 둘 다)
-  local tl='~' v ph; ph=$(cd "$HOME" 2>/dev/null && pwd -P) || ph=$HOME
-  v=${1/#"$HOME"/$tl}; printf '%s' "${v/#"$ph"/$tl}"
-}
 PSD="${PUBLIC_SNAPSHOT_DIR:-}"
 if [ -z "$PSD" ]; then ok "공개 스냅샷 클론 hooksPath 확인 안 함(정보) — machine.env 의 PUBLIC_SNAPSHOT_DIR 미설정"
 elif ! git -C "$PSD" rev-parse --git-dir >/dev/null 2>&1; then warn "PUBLIC_SNAPSHOT_DIR($(_tl "$PSD"))가 git 클론이 아님 — 경로를 확인"
@@ -455,6 +536,176 @@ else
   [ -n "$d_c" ] && ok "등록된 의도 차이 중 이 머신 라이브에 있는 것:$(_dl "$d_c") — 킷 기본값 그대로(새 머신이면 정상)"
   [ -n "$d_c2" ] && warn "deny 등록이 낡음(템플릿에 없음):$(_dl "$d_c2") — settings-deny-kit-only.txt 에서 삭제"
   [ -z "$d_a$d_b$d_c2" ] && ok "전역 deny 정합(라이브 $(printf '%s\n' "$dlv" | grep -c .) · 템플릿 $(printf '%s\n' "$dtv" | grep -c .) · 등록된 의도 차이 $(printf '%s\n' "$drg" | grep -c .))"
+fi
+
+echo "=== [5h] 정적 점검(훅 안의 위험 호출 · 등록 이벤트 이름·훅 파일 실재 · 허용 규칙에 박힌 비밀) ==="
+# 경고만(FAIL 불변) · 읽기 전용. 입력(라이브 settings·훅 파일·프로젝트 settings)이 깨졌으면 조용히 넘기지 않고 판정 불가 경고를 낸다.
+SJH="$DEST/settings.json"
+sjh_ok=0
+if ! command -v jq >/dev/null 2>&1; then warn "jq 없음 — 등록 command·이벤트 이름·허용 규칙 점검 판정 불가"
+elif [ ! -f "$SJH" ]; then warn "라이브 settings.json 없음 — 등록 command·이벤트 이름 점검 판정 불가"
+elif ! jq -e "$HSHAPE" "$SJH" >/dev/null 2>&1; then
+  warn "라이브 settings.json 의 hooks 를 이벤트별 배열·훅 객체 꼴로 못 읽음(JSON 깨짐·형식) — 등록 command·이벤트 이름 점검 판정 불가"
+else sjh_ok=1; fi
+# 등록 command 를 한 줄에 하나씩 "이벤트<TAB>그룹 순번<TAB>훅 순번<TAB>command"(command 안의 줄바꿈·탭은 공백으로)
+_hcmds() { [ "$sjh_ok" = 1 ] && jq -r '(.hooks // {}) | to_entries[] | .key as $e | .value | to_entries[] | .key as $g | (.value.hooks // []) | to_entries[] | select((.value.command | type) == "string") | "\($e)\t\($g)\t\(.key)\t\(.value.command | gsub("[\n\t]"; " "))"' "$SJH" 2>/dev/null; }
+# ① 위험 호출 — 종료 훅이 비대화 claude 를 띄우면 그 세션의 종료가 다시 훅을 불러 재귀하고, 떼어 낸 프로세스(nohup·disown)는 훅 timeout 밖에서 계속 돈다.
+#   판정 = 주석 줄(첫 비공백이 # 또는 //)을 뺀 줄에서 명령 자리의 낱말. 이름 목록 안의 낱말(뒤가 | ' " ) , 로 붙음)은 호출이 아니다.
+#   claude: 앞이 줄 시작·공백·; & | ( ` { ! / 따옴표, 뒤에 같은 명령(; & | 전) 안에서 -p 또는 --print 낱말.
+#   nohup: 앞이 줄 시작·공백·; & ( ` { ! /, 뒤에 공백과 인자. disown: 앞이 줄 시작·공백·; & ( ` { !, 뒤가 공백·; & 또는 줄 끝.
+# ponytail: 셸 문법을 쪼개지 않는 줄 단위 정규식이다 — 문자열 안의 낱말을 호출로 잡을 수 있고, 인자 배열 꼴(['claude', '-p'])·한 줄에 이어 쓴 여러 줄 명령은 놓친다 / 업그레이드 = 언어별 파서(셸 단어 분해·python ast)로 호출 자리만 본다
+RX_CL='(^|[[:space:];&|(`{!/"'"'"'])claude["'"'"']?([[:space:]]+[^[:space:];&|]+)*[[:space:]]+(-p|--print)([[:space:]=;&|)]|$)'
+RX_NH='(^|[[:space:];&(`{!/])nohup[[:space:]]+[^[:space:]|&;)]'
+RX_DO='(^|[[:space:];&(`{!])disown([[:space:];&]|$)'
+_risky() {  # stdin 줄마다 → "줄번호<TAB>종류" (종류 = claude-p·nohup·disown 을 공백으로 이은 것)
+  awk -v rc="$RX_CL" -v rn="$RX_NH" -v rd="$RX_DO" '
+    /^[[:space:]]*(#|\/\/)/ { next }
+    { k = ""; if ($0 ~ rc) k = k " claude-p"; if ($0 ~ rn) k = k " nohup"; if ($0 ~ rd) k = k " disown"
+      if (k != "") printf "%d\t%s\n", NR, substr(k, 2) }'
+}
+n5h1=0; hscan=0
+for hd in "$DEST/hooks" "$DEST/agent-scaffold/claude/hooks"; do
+  [ -d "$hd" ] || continue
+  while IFS= read -r hf; do
+    [ -n "$hf" ] || continue
+    if [ ! -r "$hf" ]; then warn "훅 파일을 읽을 수 없음: $(_tl "$hf") — 위험 호출 판정 불가(읽기 권한 확인)"; continue; fi
+    hscan=$((hscan+1))
+    while IFS=$'\t' read -r ln kd; do
+      [ -n "$ln" ] || continue
+      warn "훅 안의 위험 호출: $(_tl "$hf"):$ln ($kd) — 종료 훅의 비대화 claude 는 재귀하고 떼어 낸 프로세스는 훅 timeout 밖에서 돈다. 그 줄을 걷거나 동기 실행으로"
+      n5h1=$((n5h1+1))
+    done <<EOF_RISKY
+$(_risky < "$hf")
+EOF_RISKY
+  done <<EOF_HF
+$(find "$hd" -type f \( -name '*.sh' -o -name '*.py' -o -name '*.js' -o -name '*.mjs' \) ! -name '*.test.*' ! -name '*.bak*' ! -path '*/node_modules/*' 2>/dev/null)
+EOF_HF
+done
+# ponytail: 파일 경로에 줄바꿈이 든 훅은 쪼개진다 / 업그레이드 = find -print0 와 read -d ''
+if [ "$sjh_ok" = 1 ]; then
+  while IFS=$'\t' read -r ev gi hi cmd; do
+    [ -n "$ev" ] || continue
+    while IFS=$'\t' read -r ln kd; do
+      [ -n "$ln" ] || continue
+      warn "등록 command 안의 위험 호출: ~/.claude/settings.json hooks.$ev[$gi].hooks[$hi] ($kd) — 그 등록의 command 에서 걷는다"
+      n5h1=$((n5h1+1))
+    done <<EOF_RISKC
+$(printf '%s\n' "$cmd" | _risky)
+EOF_RISKC
+  done <<EOF_HC1
+$(_hcmds)
+EOF_HC1
+fi
+[ "$n5h1" = 0 ] && ok "훅 안의 위험 호출(claude -p·nohup·disown) 없음(훅 파일 ${hscan}개$([ "$sjh_ok" = 1 ] && printf ' · 등록 command'))"
+# ② 등록 이벤트 이름 · 훅 파일 실재
+# 이벤트 허용 목록 = Claude Code 공식 hooks 문서의 이벤트 표(기준일 2026-12-17 — 새 이벤트가 생기면 그 표를 보고 여기를 갱신한다).
+HOOK_EVENTS=' SessionStart Setup UserPromptSubmit UserPromptExpansion PreSkillShellCommand PreToolUse PermissionRequest PermissionDenied PostToolUse PostToolUseFailure PostToolBatch Notification MessageDisplay SubagentStart SubagentStop TaskCreated TaskCompleted Stop StopFailure Interrupt TeammateIdle InstructionsLoaded ConfigChange CwdChanged DirectoryAdded FileChanged WorktreeCreate WorktreeRemove PreCompact PostCompact PreModelSwitch PostModelSwitch Elicitation ElicitationResult SessionEnd '
+if [ "$sjh_ok" = 1 ]; then
+  n5h2=0
+  while IFS= read -r ev; do
+    [ -n "$ev" ] || continue
+    case "$HOOK_EVENTS" in *" $ev "*) ;; *) warn "settings.json hooks 의 이벤트 이름이 허용 목록 밖: $ev — 오타면 고치고, 새 이벤트면 doctor.sh [5h] 의 HOOK_EVENTS 를 공식 hooks 문서 표로 갱신"; n5h2=$((n5h2+1)) ;; esac
+  done <<EOF_HEV
+$(jq -r '(.hooks // {}) | keys[]' "$SJH" 2>/dev/null)
+EOF_HEV
+  # 훅 파일 실재·실행권한 — 등록 command 전부의 경로 토큰마다(판정 = [5e] 앞의 _htoks·_hfile · 그 밖의 변수가 남거나 상대경로면 판정하지 않는다).
+  #   [5e] 가 판정한 토큰(J5E — 템플릿의 실패 시 차단 등록이 가리키는 훅 파일)은 다시 보지 않는다. 같은 command 의 다른 토큰(hook-obs.sh 등)은 여기서 본다.
+  hcl="$(_hcmds | awk -F'\t' '{ print $4 }' | tr -d "\"'")"   # 따옴표를 걷어 "$X"/… 꼴도 한 낱말로 본다
+  while IFS= read -r tok; do
+    [ -n "$tok" ] || continue
+    printf '%s\n' "$J5E" | grep -qxF -- "$tok" && continue
+    _hfile "$tok" "$hcl"
+    case $? in
+      2) warn "등록이 가리키는 훅 파일 없음: $(_tl "$HFP") — 경로가 맞으면 킷 global/hooks(또는 모듈 hooks)의 같은 이름 훅을 머신 토큰을 치환해(bootstrap-machine.sh 의 subst) 그 자리에 설치하고, 틀렸으면 settings.json 의 그 등록 command 를 고친다"; n5h2=$((n5h2+1)) ;;
+      3) warn "훅 파일 실행권한 없음(등록이 직접 실행한다): $(_tl "$HFP") — chmod +x $(_tl "$HFP")"; n5h2=$((n5h2+1)) ;;
+    esac
+  done <<EOF_HTOK
+$(printf '%s\n' "$hcl" | _htoks)
+EOF_HTOK
+  [ "$n5h2" = 0 ] && ok "등록 이벤트 이름·훅 파일 실재·실행권한 정합(템플릿의 실패 시 차단 등록이 가리키는 훅 파일은 [5e])"
+fi
+# ③ 허용 규칙에 박힌 비밀 — permissions.allow 문자열을 jq 안에서 판정하고 위치(배열 순번)와 패턴 이름만 꺼낸다.
+#   규칙 문자열·값은 셸 변수에 담지 않고 출력하지도 않는다. 값 자리가 와일드카드(* · 규칙 끝의 :*)·변수($X·${X})·명령 치환뿐이면 걸지 않는다.
+#   대소문자 무시는 대입형에만. permissions·allow 키가 없으면(null 포함) 점검 대상 없음, 최상위·permissions 가 객체가 아니거나 allow 가 문자열 배열이 아니거나 JSON 이 깨졌으면 판정 불가 경고.
+# ponytail: 정규식 꼴만 본다(인코딩·나눠 쓴 비밀은 못 잡는다) / 업그레이드 = 비밀 탐지 도구의 규칙 집합
+SECRET_JQ='
+  def val: gsub(":?\\*"; "") | gsub("\\$\\{[^}]*\\}|\\$\\([^)]*\\)?|\\$[A-Za-z_][A-Za-z0-9_]*|[*\"'"'"'`]"; "");
+  def pats: [
+    ["대입형", "(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key)[\"'"'"']?\\s*[=:]\\s*[\"'"'"']?(?<v>[^\\s\"'"'"'&;|)]{4,})", "gi"],
+    ["환경변수형", "\\b(PGPASSWORD|MYSQL_PWD|[A-Z0-9_]*(TOKEN|SECRET|PASSWORD|API_KEY))=[\"'"'"']?(?<v>[^\\s\"'"'"'&;|)]+)", "g"],
+    ["옵션형(--password)", "--password[=\\s]+[\"'"'"']?(?<v>[^\\s\"'"'"'&;|)]+)", "g"],
+    ["옵션형(sshpass -p)", "\\bsshpass\\s+-p\\s*[\"'"'"']?(?<v>[^\\s\"'"'"'&;|)]+)", "g"],
+    ["옵션형(mysql -p<값>)", "\\b(mysql|mysqldump|mysqladmin|mysqlimport|mysqlcheck|mysqlshow|mariadb|mariadb-dump)\\b[^|;&]*\\s-p(?<v>[^\\s\"'"'"'&;|)]+)", "g"],
+    ["URL 자격", "://[^\\s/:@]+:(?<v>[^\\s/@]+)@", "g"],
+    ["헤더(Authorization)", "Authorization:\\s*(Bearer|Basic)\\s+(?<v>[^\\s\"'"'"'&;|)]+)", "g"],
+    ["키 접두", "(?<v>sk-ant-[A-Za-z0-9_-]{4,}|ghp_[A-Za-z0-9]{4,}|AKIA[0-9A-Z]{12,}|xox[a-z]-[A-Za-z0-9-]{4,})", "g"]
+  ];
+  if type != "object" then "판정불가"
+  elif (.permissions | type) == "null" then empty
+  elif (.permissions | type) != "object" then "판정불가"
+  elif (.permissions.allow | type) == "null" then empty
+  elif (.permissions.allow | type) != "array" or (all(.permissions.allow[]; type == "string") | not) then "판정불가"
+  else .permissions.allow | to_entries[] | .key as $i | .value as $s
+    | [ pats[] | .[0] as $n | .[1] as $re | .[2] as $fl | select([ $s | match($re; $fl) | .captures[] | select(.name == "v") | (.string // "") | val | select(length > 0) ] | length > 0) | $n ]
+    | select(length > 0) | "\($i)\t\(join(","))"
+  end'
+n5h3=0; nsf=0
+for sf in "$DEST/settings.json" "$DEST/settings.local.json" "${PROJECTS_DIR:-$HOME/projects}"/*/.claude/settings.json "${PROJECTS_DIR:-$HOME/projects}"/*/.claude/settings.local.json; do
+  [ -f "$sf" ] || continue
+  command -v jq >/dev/null 2>&1 || break
+  nsf=$((nsf+1))
+  if ! sres="$(jq -r "$SECRET_JQ" "$sf" 2>/dev/null)"; then warn "허용 규칙 비밀 점검 판정 불가(JSON 을 못 읽음): $(_tl "$sf")"; n5h3=$((n5h3+1)); continue; fi
+  while IFS=$'\t' read -r si sn; do
+    [ -n "$si" ] || continue
+    if [ "$si" = 판정불가 ]; then warn "허용 규칙 비밀 점검 판정 불가(최상위·permissions 가 객체가 아니거나 allow 가 문자열 배열이 아님): $(_tl "$sf")"
+    else warn "허용 규칙에 비밀 꼴: $(_tl "$sf") permissions.allow[$si] ($sn) — 그 규칙을 지우고 값은 비밀 저장소·환경변수로 옮긴다(규칙 문자열은 이 출력에 싣지 않는다)"; fi
+    n5h3=$((n5h3+1))
+  done <<EOF_SEC
+$sres
+EOF_SEC
+done
+[ "$n5h3" = 0 ] && command -v jq >/dev/null 2>&1 && ok "허용 규칙에 비밀 꼴 없음(settings 파일 ${nsf}개)"
+
+echo "=== [5i] 확인(ask) 규칙 대조(킷 템플릿에만 있는 규칙 = 이 머신에 빠진 것) ==="
+# 경고만(FAIL 불변) · 읽기 전용. 판정 = 템플릿 permissions.ask 규칙 중 라이브 permissions 의 allow·ask·deny 어디에도 없는 것이 경고
+#   (allow·deny 에 같은 규칙이 있으면 사용자 결정 — bootstrap-machine.sh settings jq ⑥ 과 같은 판정, 그 규칙은 ✓ 정보 줄에 싣는다).
+#   라이브에만 있는 ask 규칙은 대조 대상 밖 — 건수만 싣고 규칙 문자열은 출력하지 않는다(머신 고유 서버명이 들 수 있다).
+#   출력하는 규칙 문자열 = 템플릿 쪽 값뿐. 최상위·permissions 가 객체가 아니거나 allow·ask·deny 가 문자열 배열(또는 없음)이 아니거나
+#   JSON 값이 정확히 1개가 아니면 판정 불가 경고.
+# ponytail: 규칙을 문자열 완전일치로 대조하고 템플릿 규칙의 머신 토큰(__HOME__ 등)은 치환하지 않는다 — 같은 뜻의 다른 표기·토큰이 든 규칙은
+#   빠진 것으로 보인다 / 업그레이드 = bootstrap-machine.sh 의 subst 와 같은 치환 뒤 권한 규칙 표기를 정규화해 대조
+ASK_JQ='def rules: if type != "object" then null
+    elif (.permissions | type) == "null" then {allow: [], ask: [], deny: []}
+    elif (.permissions | type) != "object" then null
+    else .permissions | {allow: (.allow // []), ask: (.ask // []), deny: (.deny // [])}
+      | if all(.[]; type == "array" and all(.[]; type == "string")) then . else null end
+    end;
+  def show: map(gsub("[\n\t]"; " ") | " [\(.)]") | join("");'
+_askok() { jq -es "$ASK_JQ"' length == 1 and (.[0] | rules) != null' "$1" >/dev/null 2>&1; }
+if ! command -v jq >/dev/null 2>&1; then warn "jq 없음 — 확인(ask) 규칙 대조 판정 불가"
+elif [ ! -f "$DEST/settings.json" ]; then warn "라이브 settings.json 없음 — 확인(ask) 규칙 대조 판정 불가"
+elif ! _askok "$DEST/settings.json"; then warn "라이브 settings.json 의 permissions 를 못 읽음(JSON 깨짐·최상위나 permissions 가 객체가 아님·allow·ask·deny 가 문자열 배열이 아님) — 확인(ask) 규칙 대조 판정 불가"
+elif ! _askok "$TMPL"; then warn "킷 템플릿(global/settings.json.template)의 permissions 를 못 읽음(없음·JSON 깨짐·형식) — 확인(ask) 규칙 대조 판정 불가"
+else
+  a_m=''; a_i=''; a_t=''; a_l=''; a_o=''
+  while IFS=$'\t' read -r k v w x; do
+    case "$k" in M) a_m=$v ;; I) a_i=$v ;; N) a_t=$v; a_l=$w; a_o=$x ;; esac
+  done <<EOF_ASK
+$(jq -rn --slurpfile l "$DEST/settings.json" --slurpfile t "$TMPL" "$ASK_JQ"'
+    ($l[0] | rules) as $L | ($t[0] | rules) as $T | ($T.ask | unique) as $ta
+    | ($ta - ($L.allow + $L.ask + $L.deny)) as $miss
+    | "M\t\($miss | show)", "I\t\($ta - $L.ask - $miss | show)",
+      "N\t\($ta | length)\t\($L.ask | unique | length)\t\($L.ask - $T.ask | unique | length)"' 2>/dev/null)
+EOF_ASK
+  case "${a_t:-x}${a_l:-x}${a_o:-x}" in
+    *[!0-9]*) warn "확인(ask) 규칙을 대조하지 못함 — 판정 불가" ;;
+    *) if [ "$a_t" = 0 ]; then ok "킷 템플릿에 확인(ask) 규칙 없음 — 대조 대상 없음"
+       else
+         [ -n "$a_m" ] && warn "확인(ask) 규칙이 이 머신에 없음(템플릿에만):$a_m — 라이브 settings.json 의 permissions.ask 에 넣는다(라이브 편집 = 킷 scripts/live-edit.sh begin → 사본 편집 → commit). 일부러 뺀 규칙이면 같은 규칙을 allow 나 deny 에 둔다(그러면 사용자 결정으로 보고 경고하지 않는다)"
+         [ -n "$a_i" ] && ok "템플릿 확인(ask) 규칙 중 라이브 allow·deny 에 둔 것(사용자 결정 — 경고 안 함):$a_i"
+         [ -z "$a_m" ] && ok "확인(ask) 규칙 정합(템플릿 ${a_t}건 모두 라이브 allow·ask·deny 에 있음 · 라이브 ask ${a_l}건 중 템플릿 밖 ${a_o}건 — 대조 대상 밖, 값 미출력)"
+       fi ;;
+  esac
 fi
 
 echo "=== [6] JVM 빌드 관문(선택) ==="

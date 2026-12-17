@@ -33,7 +33,9 @@
       "Bash(git stash drop*)",
       "Bash(git stash clear*)",
       "Bash(rm -r *)",
-      "Bash(rm -R *)"
+      "Bash(rm -R *)",
+      "Edit(~/.claude/hooks/**)",
+      "Edit(~/.claude/settings.json)"
     ],
     "deny": [
       "Bash(rm -rf *)",
@@ -64,7 +66,10 @@
       "Bash(truncate *)",
       "Bash(* > /dev/sd*)",
       "Bash(mysql *)",
-      "Bash(mysqldump *)"
+      "Bash(mysqldump *)",
+      "Read(~/.ssh/**)",
+      "Read(~/.aws/**)",
+      "Read(~/.claude/scrub-names.txt)"
     ]
   },
   "_comment_mcp": "프로젝트별 dev DB MCP 화이트리스트. 실제 서버명은 회사 프로젝트 식별자라 킷엔 플레이스홀더만 둔다 — 새 머신에서 실제 이름으로 교체(각 프로젝트 .mcp.json 배선은 bootstrap-project 경유). 전역 MCP(context7 등)는 SETUP.md 참조.",
@@ -180,7 +185,8 @@
             "type": "command",
             "command": "__HOME__/.claude/hooks/write-overwrite-guard.sh",
             "timeout": 10,
-            "statusMessage": "Write 덮어쓰기 가드: 기존 파일 검사..."
+            "statusMessage": "Write 덮어쓰기 가드: 기존 파일 검사...",
+            "onFailure": "block"
           }
         ]
       },

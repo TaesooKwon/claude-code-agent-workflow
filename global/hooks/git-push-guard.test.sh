@@ -35,7 +35,7 @@ else:
 # $1=기대(deny|allow) $2=설명 $3=명령문자열
 _check() {
   local want="$1" desc="$2" cmd="$3" out rc got
-  run=$((run + 1)); CASES+=("$cmd")
+  run=$((run + 1)); [ -n "${RELAXED:-}" ] || CASES+=("$cmd")
   out=$(_payload "$cmd" | bash "$HOOK" 2>/dev/null)
   rc=$?
   got=$(_decision_of "$out")
@@ -55,6 +55,10 @@ _check() {
     printf 'FAIL  %-58s 기대=%s 실제=%s\n' "$desc" "$want" "$got"
   fi
 }
+
+# 오판 수리 케이스 — 종전 판이 deny 하던 입력을 의도해서 통과로 바꾼 것. 아래 HEAD 차등 비교(약화 0)의 대조군에 넣지 않는다
+#   (넣으면 수리를 커밋하기 전의 대조가 이 케이스를 약화로 센다). 통과가 옳은 근거를 케이스 옆에 적는다.
+_check_relaxed() { RELAXED=1; _check "$@"; RELAXED=; }
 
 # 원시 stdin 을 그대로 넣는 경우(깨진 JSON 등)
 _check_raw() {
@@ -215,6 +219,22 @@ _check deny  "강제 허락은 일반 허락 바로 뒤만"     'ALLOW_GIT_FORCE
 _check allow "일반 -u 는 강제 아님"            'ALLOW_GIT_PUSH=1 git push -u origin main'
 _check allow "--follow-tags 는 강제 아님"      'ALLOW_GIT_PUSH=1 git push --follow-tags origin main'
 _check allow "따옴표 안 -f 는 판정 제외"        'ALLOW_GIT_PUSH=1 git push origin main -o "ci.skip -f"'
+# 2026-12-17 오판 수리 — 다른 세그먼트의 --format·--fork-point 를 강제 표지로 읽어 허락 꼴 푸시를 거부했다.
+# 통과가 옳은 근거: --for 뒤 철자가 force 에서 갈라져 접두 축약으로 --force 계열이 될 수 없고, 푸시 세그먼트에는 강제 표지가 없다.
+_check_relaxed allow "다른 세그먼트 --format=값(오판 수리)"     'git log --format=%h a..b && ALLOW_GIT_PUSH=1 git push origin main'
+_check_relaxed allow "다른 세그먼트 --format 값(오판 수리)"     'git log --format %h a..b; ALLOW_GIT_PUSH=1 git push origin main'
+_check_relaxed allow "다른 세그먼트 --format 인용값(오판 수리)" "git branch --format='%(refname)'; ALLOW_GIT_PUSH=1 git push origin main"
+_check_relaxed allow "다른 세그먼트 --fork-point(오판 수리)"    'git merge-base --fork-point main; ALLOW_GIT_PUSH=1 git push origin main'
+# 좁힌 뒤에도 강제 표지로 남는 것 — force 철자 계열과 그 축약, 다른 세그먼트·셸 래퍼·위치 인자에 놓인 강제 토큰
+_check deny  "강제 축약 --for"                  'ALLOW_GIT_PUSH=1 git push --for origin main'
+_check deny  "강제 --force-if-includes"         'ALLOW_GIT_PUSH=1 git push --force-if-includes origin main'
+_check deny  "강제 --force-with-lease=값"       'ALLOW_GIT_PUSH=1 git push --force-with-lease=main:abc origin main'
+_check deny  "다른 세그먼트 --force 철자(엄격 유지)"   'rm --force x.tmp; ALLOW_GIT_PUSH=1 git push origin main'
+_check deny  "다른 세그먼트 -f(엄격 유지)"             'rm -f x.tmp && ALLOW_GIT_PUSH=1 git push origin main'
+_check deny  "다른 세그먼트 +토큰(엄격 유지)"          'date +%F; ALLOW_GIT_PUSH=1 git push origin main'
+_check deny  "셸 래퍼 속 --force + 보이는 허락 푸시"    'ALLOW_GIT_PUSH=1 git push origin main; sh -c "git push --force origin main"'
+_check deny  "위치 인자 경유 --force"                  'set -- --force ; ALLOW_GIT_PUSH=1 git push "$@" origin main'
+_check deny  "푸시 세그먼트 안 --format=값(G-P 가 거부)" 'ALLOW_GIT_PUSH=1 git push --format=x origin main'
 
 echo "== 허락 재확인 관문 G-P(2026-11-20) — 줄 단위 허락 식은 맞지만 푸시 세그먼트 머리의 대입이 아닌 것 =="
 _check deny  "G-P 인용 속 '; ALLOW' (한 줄)"        'git commit -m "x; ALLOW_GIT_PUSH=1 y" && git push'
@@ -251,6 +271,78 @@ _check deny  "폴백: 뒤 줄 무허락 푸시"               "$(printf "git com
 _check deny  "폴백: 푸시 줄 자체가 파싱 실패"         "$(printf "git commit -F - <<'EOF'\nfix: don't break\nEOF\nALLOW_GIT_PUSH=1 git push origin \"main")"
 _check allow "한계 고정: 보이는 푸시가 있으면 래퍼 안은 판정 밖" 'ALLOW_GIT_PUSH=1 git push origin main && bash -c "git push --mirror origin"'
 
+echo "== N1(2026-12-17) — 정규식은 긴 전역옵션을 이름으로 가리지 않고, G-P 는 확정 경로의 push 후보만 푸시 세그먼트로 본다 =="
+# 종전 판은 이름 목록 밖의 값 받는 긴 옵션 뒤 낱말을 서브커맨드로 읽어 아래 무허락 푸시를 통과시켰다
+_check deny  "N1 --config-env 값 뒤 푸시"             'git --config-env zzz.k=ZZZ push origin main'
+_check deny  "N1 --attr-source 값 뒤 푸시"            'git --attr-source HEAD push origin main'
+_check deny  "N1 --shallow-file 값 뒤 푸시"           'git --shallow-file /tmp/x push origin main'
+_check deny  "N1 모르는 긴 옵션 + 값 뒤 푸시"         'git --future-opt val push origin main'
+_check deny  "N1 값 받는 옵션 둘 연속 뒤 푸시"        'git --attr-source HEAD --config-env zzz.k=ZZZ push origin main'
+_check deny  "N1 값 뒤 플래그 뒤 푸시"                'git --shallow-file /tmp/x --no-pager push origin main'
+_check deny  "N1 공백 든 인용값 뒤 푸시"              'git --attr-source "my tree" push origin main'
+# 허락 꼴 — G-P 는 값 유무를 아는 전역옵션만 지난 push 후보 자리에서 검사하고, 모르는 대시 낱말을 지났으면 판정 불가로 거부한다
+_check allow "N1 허락 + --attr-source 값 뒤"          'ALLOW_GIT_PUSH=1 git --attr-source HEAD push origin main'
+_check deny  "N1 허락 + --config-env 값 뒤 --delete"  'ALLOW_GIT_PUSH=1 git --config-env zzz.k=ZZZ push origin --delete old'
+_check deny  "N1 앞 푸시만 허락, 뒤 값옵션 뒤 푸시"   'ALLOW_GIT_PUSH=1 git push origin main; git --attr-source HEAD push origin other'
+_check deny  "N1 허락 + --shallow-file 값 뒤 --force" 'ALLOW_GIT_PUSH=1 git --shallow-file /tmp/s push --force origin main'
+_check allow "N1 이중 허락 + --config-env 값 뒤 --delete" 'ALLOW_GIT_PUSH=1 ALLOW_GIT_FORCE_PUSH=1 git --config-env k=v push origin --delete old'
+# 푸시 아님
+_check allow "N1 대조: --attr-source 값 뒤 status"    'git --attr-source HEAD status'
+_check allow "N1 대조: --git-dir 값 뒤 log"           'git --git-dir /x/.git log --oneline'
+_check allow "N1 목록: --no-pager stash push"          'git --no-pager stash push -m x'
+_check allow "N1 목록: --no-pager log --grep push"     'git --no-pager log --grep push'
+# 알고 받는 과차단 고정(훅의 git 서브커맨드 탐지 문단 ponytail) — 값 없는 플래그 허용 목록 밖의 긴 옵션 뒤 진짜 서브커맨드(stash)를
+#   값으로도 읽어 그 뒤 push 를 푸시로 본다. 기대값은 현행 동작의 고정일 뿐 합격 판정이 아니다.
+_check deny  "N1 알고 받는 과차단: --future-opt stash push" 'git --future-opt stash push -m x'
+# 빈 붙임 값 — `--이름=` 은 값이 비어도 옵션 한 칸이다(정규식·G-P 둘 다)
+_check deny  "N1 --namespace= 빈 값 뒤 푸시"           'git --namespace= push origin main'
+_check deny  "N1 --attr-source= 빈 값 뒤 푸시"         'git --attr-source= push origin main'
+_check deny  "N1 --exec-path= 빈 값 뒤 푸시"           'git --exec-path= push origin main'
+_check allow "N1 허락 + --namespace= 빈 값 뒤"         'ALLOW_GIT_PUSH=1 git --namespace= push origin main'
+_check deny  "N1 허락 + --attr-source= 빈 값 뒤 --delete" 'ALLOW_GIT_PUSH=1 git --attr-source= push origin --delete old'
+# 독립 반증 R1 — 목록 플래그 뒤 비푸시 서브커맨드를 푸시 후보로 잡아 found 가 되면, 셸 래퍼 속 푸시의 판정 불가 거부가 사라졌다
+_check deny  "N1 R1 stash push + sh -c 속 --delete"     'ALLOW_GIT_PUSH=1 git --no-pager stash push -m wip; sh -c "git push origin --delete old"'
+_check deny  "N1 R1 log --grep push + 백틱 속 --delete" 'ALLOW_GIT_PUSH=1 git --no-pager log --grep push; `git push origin --delete old`'
+_check deny  "N1 R1 stash push + bash -lc 속 푸시"      'ALLOW_GIT_PUSH=1 git --no-pager stash push -m wip; bash -lc "git push origin main"'
+_check deny  "N1 R1 stash push + sh -c 속 :ref"         'ALLOW_GIT_PUSH=1 git --no-pager stash push -m wip; sh -c "git -C /r push origin :old"'
+_check allow "N1 값 받는 옵션의 값이 그 낱말(값으로 읽는다)" 'ALLOW_GIT_PUSH=1 git --attr-source push push origin main'
+_check deny  "N1 모르는 옵션 뒤 같은 낱말 둘(판정 불가)"     'ALLOW_GIT_PUSH=1 git --future-opt push push origin main'
+# 독립 반증 R2 — 후보마다 재검사하면 제곱 시간이었다. 상한은 넉넉히(훅 timeout = 통과)
+_big="ALLOW_GIT_PUSH=1 git $(printf -- '--a push %.0s' $(seq 4000)); git push origin --delete old"
+_t0=$SECONDS
+_check deny  "N1 R2 '--a push'×4000 뒤 무허락 --delete" "$_big"
+run=$((run + 1)); _dt=$((SECONDS - _t0))
+if [ "$_dt" -le 5 ]; then passed=$((passed + 1)); printf 'ok    %-58s [%ss]\n' "N1 R2 5초 안에 끝남" "$_dt"
+else printf 'FAIL  %-58s %ss\n' "N1 R2 5초 안에 끝남" "$_dt"; fi
+
+# 2026-12-17 리뷰 지적 — 값을 먹는지 모르는 긴 옵션(--version·--html-path·모르는 옵션) 뒤 인자 자리의 push 가 "보이는 푸시"로 읽히면 안 된다
+_check deny  "미끼 후보: --version stash push + 래퍼 속 미러"   'ALLOW_GIT_PUSH=1 git --version stash push; bash -lc "git push --mirror origin"'
+_check deny  "미끼 후보: --html-path log push + 래퍼 속 :ref"   'ALLOW_GIT_PUSH=1 git --html-path log push; sh -c "git push origin :old"'
+_check deny  "미끼 후보: 모르는 옵션 stash push + 래퍼 속 삭제" 'ALLOW_GIT_PUSH=1 git --future-opt stash push -m wip; sh -c "git push origin --delete old"'
+_check allow "값 받는 옵션(VALS) 뒤 허락 푸시는 통과"          'ALLOW_GIT_PUSH=1 git --config-env k=v push origin main'
+
+# 델타 재리뷰 지적 — 한 글자 옵션·모르는 --이름=값 뒤 push 와 인자 자리의 git 낱말도 미끼 후보다(HEAD 판도 통과시키던 기존 구멍)
+_check deny  "미끼 후보: -v push + 래퍼 속 삭제"              'ALLOW_GIT_PUSH=1 git -v push; sh -c "git push origin --delete old"'
+_check deny  "미끼 후보: -h push + 래퍼 속 미러"              'ALLOW_GIT_PUSH=1 git -h push; bash -lc "git push --mirror origin"'
+_check deny  "미끼 후보: --list-cmds=값 push + 래퍼 속 :ref"  'ALLOW_GIT_PUSH=1 git --list-cmds=main push; sh -c "git push origin :old"'
+_check deny  "미끼 후보: 인자 자리 git push(echo) + 래퍼"      'ALLOW_GIT_PUSH=1 echo git push; sh -c "git push origin --delete old"'
+_check deny  "미끼 후보: 인자 자리 git push(log) + 래퍼"       'ALLOW_GIT_PUSH=1 git log git push; bash -lc "git push --mirror origin"'
+_check allow "확정 경로: -p 뒤 허락 푸시"                     'ALLOW_GIT_PUSH=1 git -p push origin main'
+_check allow "확정 경로: --git-dir=값 뒤 허락 푸시"           'ALLOW_GIT_PUSH=1 git --git-dir=/x/.git push origin main'
+_check allow "확정 경로: --exec-path=값 뒤 허락 푸시"         'ALLOW_GIT_PUSH=1 git --exec-path=/x push origin main'
+
+# 2차 델타 재리뷰 지적 — 명령 자리가 아닌 git(앞붙이 명령 뒤) 푸시가 검사에서 빠지면 안 된다(명령 자리 한정 수리가 만든 회귀의 고정)
+_check deny  "앞붙이 명령 뒤 둘째 푸시: timeout + 삭제"       'ALLOW_GIT_PUSH=1 git push origin main; timeout 60 git push origin --delete old'
+_check deny  "앞붙이 명령 뒤 둘째 푸시: env + 무허락"         'ALLOW_GIT_PUSH=1 git push origin main && env git push backup main'
+_check deny  "앞붙이 명령 뒤 둘째 푸시: nohup + 미러"         'ALLOW_GIT_PUSH=1 git push origin main; nohup git push --mirror origin'
+_check deny  "과차단 고정: 앞붙이 명령 뒤 허락 푸시(판정 불가)" 'ALLOW_GIT_PUSH=1 timeout 60 git push origin main'
+_check allow "명령 자리 git 의 경로 값에 든 git 낱말"         'ALLOW_GIT_PUSH=1 git -C /src/git push origin main'
+# 시간 시험 — 관문 G-P 까지 가는 입력(앞 세그먼트에 허락 푸시)이고, 뒤 세그먼트의 git 낱말은 모두 마지막 push 낱말 뒤라 통과가 기대값이다
+run=$((run + 1)); _big="ALLOW_GIT_PUSH=1 git push origin main; echo push $(printf 'git --a %.0s' $(seq 1 12000))"
+_t0=$(date +%s); _o=$(_payload "$_big" | bash "$HOOK" 2>/dev/null); _t1=$(date +%s)
+if [ -z "$_o" ] && [ $((_t1 - _t0)) -le 5 ]; then passed=$((passed + 1)); printf 'ok    %-58s [allow · %ss]\n' "인자 자리 git 낱말 1만2천 개 — 관문 통과 · 5초 안" "$((_t1 - _t0))"
+else printf 'FAIL  %-58s 판정=%s · %ss\n' "인자 자리 git 낱말 1만2천 개 — 관문 통과 · 5초 안" "$(_decision_of "$_o")" "$((_t1 - _t0))"; fi
+
 echo "== G-P 관문 실패 주입 — 관문이 실패하면 허락하지 않는다 =="
 _TD=$(mktemp -d)
 sed "s/^  CMD=\"\$1\" python3 -I - <<'PY'\$/  CMD=\"\$1\" python3 -I -c 'raise SystemExit(3)' <<'PY'/" "$HOOK" > "$_TD/inj.sh"
@@ -281,6 +373,29 @@ else
   echo "(차등 비교 건너뜀 — 킷 git 작업 트리 밖이거나 ${BASE_REF:-HEAD} 에 파일 없음)"
 fi
 rm -rf "$_TD"
+
+echo "== 거부 문구 =="
+# 문구 속 큰따옴표가 화면에 남는가 — 큰따옴표 문자열 안에서 이스케이프가 빠지면 셸이 그 따옴표를 지운다
+run=$((run + 1))
+_r=$(_payload 'git push' | bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+case "$_r" in
+  *"'…'·\"…\""*'sh -c "…"'*) passed=$((passed + 1)); printf 'ok    %-58s\n' "거부 문구에 큰따옴표가 남는다" ;;
+  *) printf 'FAIL  %-58s\n' "거부 문구에 큰따옴표가 남는다" ;;
+esac
+# 강제 판정의 거부 문구가 읽은 토큰을 보여 준다 — 다른 세그먼트의 토큰으로 걸렸을 때 문구가 원인을 가리키게(2026-12-17)
+# $1=설명 $2=기대 토큰 $3=명령문자열
+_force_tok_shown() {
+  local r
+  run=$((run + 1))
+  r=$(_payload "$3" | bash "$HOOK" 2>/dev/null | jq -r '.hookSpecificOutput.permissionDecisionReason // empty' 2>/dev/null)
+  case "$r" in
+    *"강제 표지로 읽은 토큰: $2"$'\n'*) passed=$((passed + 1)); printf 'ok    %-58s\n' "$1" ;;
+    *) printf 'FAIL  %-58s\n' "$1" ;;
+  esac
+}
+_force_tok_shown "강제 거부 문구: 다른 세그먼트 토큰 -f"      '-f'      'rm -f x.tmp && ALLOW_GIT_PUSH=1 git push origin main'
+_force_tok_shown "강제 거부 문구: 푸시 세그먼트 토큰 --force" '--force' 'ALLOW_GIT_PUSH=1 git push --force origin main'
+_force_tok_shown "강제 거부 문구: 다른 세그먼트 +토큰"        '+%F'     'date +%F && ALLOW_GIT_PUSH=1 git push origin main'
 
 echo "== 입력 방어 =="
 _check_raw allow "깨진 JSON"                  'not a json at all'

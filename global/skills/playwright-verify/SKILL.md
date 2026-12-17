@@ -27,15 +27,17 @@ iframe·동적 콘텐츠)** 를 Playwright 헤드리스/헤디드로 로그인�
 - 단, **데이터·라우팅·템플릿 키워드 수준 검증은 curl이 더 싸다** — 먼저 curl로 거르고
   (200/302·본문 키워드), 렌더·클릭 같은 시각만 Playwright로.
 
-## 0) Playwright 준비 (캐시 재사용)
+## 0) Playwright 준비 (스킬 폴더에 1회 설치 · 캐시 재사용)
 ```bash
-mkdir -p /tmp/pw-verify && cd /tmp/pw-verify
-[ -f package.json ] || npm init -y >/dev/null
-npm i playwright@latest >/dev/null 2>&1
+cd ~/.claude/skills/playwright-verify
+npm ci                             # package-lock.json 의 고정 버전을 이 스킬 폴더 node_modules 에 설치
 npx playwright install chromium   # 캐시 있으면 스킵, 없으면 ~90MB 1회 다운
 ```
-브라우저는 `~/Library/Caches/ms-playwright`에 캐시된다(여러 레포 공용). 스크립트는 이
-node_modules가 있는 디렉터리에서 `node verify.mjs`로 실행한다.
+의존 버전은 이 폴더의 `package.json`·`package-lock.json` 이 정한다 — `npm i <패키지>@latest` 로 바꾸지 않는다(playwright 버전이
+바뀌면 브라우저를 다시 받아야 한다). 브라우저는 `~/Library/Caches/ms-playwright`에 캐시된다(여러 레포 공용).
+모듈 찾기: `template/verify.mjs` 는 `createRequire` 로 이 스킬 폴더의 node_modules 를 가리키므로 어느 폴더에서든
+`node verify.mjs` 로 실행된다. 템플릿 방식 없이 `import … from 'playwright'` 로 쓴 스크립트는 이 스킬 폴더 아래
+(예: `suites/<repo>/`)에 둬야 Node 가 상위 폴더의 node_modules 를 찾아 올라간다.
 
 ## 1) 레포별 설정 self-discover (절대 추측 금지 — 포트/컨텍스트패스 함정)
 ⚠️ **포트·컨텍스트패스를 추측하면 전부 404가 난다**(실측 함정: EXAMPLE_REPO 어드민은
@@ -65,6 +67,27 @@ grep -qxF 'docs/verify-shots/' <REPO>/.git/info/exclude 2>/dev/null || echo 'doc
 `template/verify.mjs` 참조 — 상단 CONFIG(BASE/LOGIN_PATH/creds/STEPS/SHOTS)만 레포별로
 채우면 된다. 로그인→허브/목록(ag-Grid 행수 assert)→상세 모달(iframe/Q&A assert)→스크린샷,
 마지막에 PASS/FAIL 표를 stdout으로 출력. headed 관전은 `headless:false, slowMo:700`.
+
+### 3-1) 선택: 접근성 자동 검사
+- **언제**: 대민 화면(일반 사용자가 쓰는 화면)이거나 요청이 있을 때. 기본 흐름에는 넣지 않는다.
+- **어떻게**: `@axe-core/playwright` 의 `AxeBuilder` 로 현재 `page` 를 분석한다(이 스킬 폴더 의존 · Node 22.12 이상 —
+  그 패키지의 `engines`). 템플릿 STEPS 안에서 쓰면 템플릿의 `createRequire` 로 `require` 한다:
+  ```js
+  const { AxeBuilder } = require('@axe-core/playwright');
+  const results = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+    .analyze();
+  const byImpact = {};
+  for (const v of results.violations) byImpact[v.impact] = (byImpact[v.impact] || 0) + 1;
+  for (const v of results.violations) console.log(`${v.impact}\t${v.id}\t${v.nodes.length}`);
+  console.log('axe impact', JSON.stringify(byImpact), 'incomplete', results.incomplete.length);   // 위반 0건이어도 한 줄이 나온다
+  ```
+  스킬 폴더 아래 ESM 스크립트에선 `import { AxeBuilder } from '@axe-core/playwright';`.
+  `page` 는 `browser.newContext()` 로 만든 컨텍스트의 페이지여야 한다(템플릿이 그렇게 만든다) — `browser.newPage()` 로 만든 페이지면 `analyze()` 가 오류를 낸다.
+  `results` 의 배열 = `violations`(위반) · `incomplete`(자동 판정 못 함 — 사람이 볼 것) · `passes` · `inapplicable`.
+- **보고**: 위반을 영향도(`impact`)별 건수와 규칙 `id` 로 적는다(요소 수 = `nodes.length`). `incomplete` 는 위반 건수에 넣지 않고 따로 적는다.
+- **한계**: 자동 검사는 접근성 문제의 일부만 잡는다. KWCAG 2.2 와의 공인 대응 관계는 확인되지 않았다 — 위반 0건이어도
+  결과를 "적합"이라고 쓰지 않는다("자동 검사 위반 0건"처럼 사실만). 커밋 게이트로 쓰지 않는다 — 지적으로 보고한다.
 
 ## 4) 결과 보고
 - stdout PASS/FAIL 표 + 행수/assert 값.
@@ -140,6 +163,7 @@ afterAll 은 성패와 무관하게 실행된다. 자체 컨텍스트가 필요�
 ## 토큰·안전
 - 기본은 읽기 검증이다. 저장·상태전이를 눌러야 하는 검증(5-3 경합 등)은 dev 에서, 원복 가능한 것만 하고
   원복은 `test.afterAll` 에 둔다(5-1 ③). 삭제 confirm 같은 비가역 클릭은 하지 않는다.
-- 브라우저 검증은 `e2e-verify` 서브에이전트(백그라운드)가 기본이다 — 메인 컨텍스트를 아끼고 결과 요약만 받는다.
+- 브라우저 검증을 누가 돌릴지: 팀 좌석 모듈을 쓰는 머신이면 그 모듈이 전역 규약에 넣는 세션 모드 조항과 좌석 규약이 정한 실행자 배정을 먼저 따른다.
+  메인이 돌릴 때는 `e2e-verify` 서브에이전트(백그라운드)로 돌려 메인 컨텍스트를 아끼고 결과 요약만 받는다.
   서브에이전트가 브라우저 실행 권한에 막히면 재위임을 반복하지 말고 메인에서 직접 실행한다.
 - 관련: 빌드는 `harness` 스킬.

@@ -8,7 +8,7 @@
 set -u
 ROOT="${1:-$PWD}"
 [ -d "$ROOT" ] || { echo "경로 없음: $ROOT" >&2; exit 1; }
-cd "$ROOT"
+cd "$ROOT" || { echo "경로에 들어갈 수 없음: $ROOT" >&2; exit 1; }
 
 say() { printf '%s\n' "$*"; }
 hr()  { printf -- '----------------------------------------\n'; }
